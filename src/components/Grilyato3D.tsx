@@ -1,0 +1,2683 @@
+/* ============================================================================
+ * ФАЙЛ: src/components/Grilyato3D.tsx — 3D-вид помещения с потолком Грильято
+ * ЗА ЧТО ОТВЕЧАЕТ: Строит перспективный 3D-вид помещения (прямоугольного или произвольного
+ *   построенного контура) с выбранным потолком Грильято.
+ *   — Все рейки и несущие направляющие имеют точное сечение: ширина 10 мм, высота 40 мм,
+ *     окрашены в цвет выбранного потолка Грильято (жёлтых реек нет).
+ *   — Установленные на плане светильники 600×600 отображаются как светящиеся панели без
+ *     внутренних реек «мама»/«папа» и с 4 дополнительными подвесами по углам.
+ *   — Полностью непрозрачное перекрытие стен (точный 2D-многоугольник видимости внутри
+ *     и 2D BSP-разбиение снаружи): за ближней стеной не видно ни задней стены, ни её контура.
+ *   — 3 режима осмотра (во всех камера стоит ровно на 1/2 высоты от пола — 1,5 м):
+ *       «Из угла», «По центру» (обзор 360°), «Снаружи» (только влево/вправо, стены,
+ *       перекрывающие обзор потолка, полностью скрыты, задние стены непрозрачные).
+ *   — Масштаб «1x» / «0.5x» меняет угол обзора камеры (фокусное расстояние объектива).
+ *   — Цвет стен и покрытие/цвет пола (ламинат, керамогранит, бетон) применяются синхронно
+ *     и в окне предпросмотра, и в полноэкранном режиме.
+ * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Параметры помещения, цвет потолка и длина подвеса — из input;
+ *   контур, сетка модулей, несущие, подвесы и светильники — из plan (src/data/grilyato.ts).
+ * КАК ИЗМЕНИТЬ: Сечение реек задаётся константами BAR_WIDTH_M (0,01 м) и BAR_HEIGHT_M (0,04 м),
+ *   высота помещения — ROOM_HEIGHT_M (3 м), цвета стен и пола — в src/data/grilyato.ts.
+ * ========================================================================= */
+
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  Box,
+  Compass,
+  Eye,
+  Maximize2,
+  Play,
+  RotateCw,
+  ScanEye,
+  Square,
+  X,
+} from "lucide-react";
+import {
+  DEFAULT_GRILYATO_FLOOR_COLOR,
+  DEFAULT_GRILYATO_FLOOR_TYPE,
+  DEFAULT_GRILYATO_WALL_COLOR,
+  getGrilyatoFloorColor,
+  getGrilyatoWallColor,
+  countModuleRibs,
+  grilyatoAxisSpans,
+  type CalcInput,
+  type Grilyato3DViewMode,
+  type GrilyatoAxisSummary,
+  type Grilyato3DZoom,
+  type GrilyatoFloorType,
+  type GrilyatoPlanLayout,
+} from "../data/grilyato";
+import {
+  clipConvexHalfPlane,
+  clipHorizontalLineToPolygon,
+  clipSegmentHalfPlane,
+  clipVerticalLineToPolygon,
+  computeVisibilityFromPoint,
+  findInteriorCenter,
+  findInteriorCornerCamera,
+  isConvexPolygon,
+  outwardEdgeNormal,
+  pointInPolygon,
+  triangulatePolygon,
+  type RoomPoint,
+  type VisibleWallSpan,
+} from "../data/roomPolygon";
+import { loadGrilyato3DZoom, saveGrilyato3DZoom } from "../utils/calcStorage";
+import { cn } from "../utils/cn";
+
+/* БЛОК: Параметры камеры, холста и точное сечение реек Грильято */
+const VIEW_W = 900;
+const VIEW_H = 600;
+const ROOM_HEIGHT_M = 3;
+const NEAR = 0.16;
+/** Ширина всех реек и направляющих Грильято — ровно 10 мм. */
+export const GRILYATO_BAR_WIDTH_M = 0.01;
+/** Высота всех реек и направляющих Грильято — ровно 40 мм. */
+export const GRILYATO_BAR_HEIGHT_M = 0.04;
+/** Высота пристенного уголка PL19×24 (24 мм). */
+const ANGLE_HEIGHT_M = 0.024;
+/** Внутренний широкоугольный объектив (горизонтальный угол обзора 90° при «1x»). */
+const FOCAL_INSIDE_1X = VIEW_W / 2;
+/** Наружный архитектурный объектив (~76° при «1x» — естественные пропорции). */
+const FOCAL_OUTSIDE_1X = 570;
+const zoomFocalFactor = (zoom: Grilyato3DZoom): number => (zoom === "0.5x" ? 0.5 : 1);
+
+/* БЛОК: Палитра потолка Грильято (все рейки и направляющие — одного цвета с лёгкой объёмной светотенью) */
+const CEILING_PALETTE: Record<
+  string,
+  { bottom: string; sideX: string; sideZ: string; angle: string; slab: string; plenumWall: string }
+> = {
+  black: {
+    bottom: "#191c1f",
+    sideX: "#292e33",
+    sideZ: "#21252a",
+    angle: "#191c1f",
+    slab: "#4c5258",
+    plenumWall: "#42484e",
+  },
+  white: {
+    bottom: "#f3f2ed",
+    sideX: "#e2e0da",
+    sideZ: "#d3d1ca",
+    angle: "#ebeae4",
+    slab: "#30363c",
+    plenumWall: "#282e33",
+  },
+  metal: {
+    bottom: "#cfd4da",
+    sideX: "#b5bcc4",
+    sideZ: "#a0a8b1",
+    angle: "#bcc2c9",
+    slab: "#39414a",
+    plenumWall: "#303740",
+  },
+};
+
+const HANGER_COLOR = "#8f98a0";
+
+const VIEW_MODES: {
+  id: Grilyato3DViewMode;
+  label: string;
+  hint: string;
+  Icon: typeof ScanEye;
+}[] = [
+  { id: "corner", label: "Из угла", hint: "камера в углу помещения", Icon: ScanEye },
+  { id: "center", label: "По центру", hint: "камера в центре помещения · обзор 360°", Icon: Compass },
+  { id: "outside", label: "Снаружи", hint: "камера сбоку снаружи · передние стены скрыты", Icon: Eye },
+];
+
+/* БЛОК: Работа с цветом (RGB/HEX-оттенки для стен, ламината, керамогранита и бетона) */
+type RGB = [number, number, number];
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+function parseHex(hex: string): RGB {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return [220, 218, 212];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function rgbToHex([r, g, b]: RGB): string {
+  const rr = clamp(Math.round(r), 0, 255);
+  const gg = clamp(Math.round(g), 0, 255);
+  const bb = clamp(Math.round(b), 0, 255);
+  return `#${((rr << 16) | (gg << 8) | bb).toString(16).padStart(6, "0")}`;
+}
+
+function scaleHex(hex: string, factor: number, add = 0): string {
+  const [r, g, b] = parseHex(hex);
+  return rgbToHex([r * factor + add, g * factor + add, b * factor + add]);
+}
+
+function luminance(hex: string): number {
+  const [r, g, b] = parseHex(hex);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+
+/** Мягкое направленное освещение стены (всегда 100% непрозрачный HEX). */
+function shadeWallHex(baseHex: string, nx: number, nz: number): string {
+  const lum = luminance(baseHex);
+  const light = nx * 0.56 + nz * 0.82; // [-1, 1]
+  if (lum < 0.25) {
+    // Для тёмных/чёрных стен добавляем лёгкий рассеянный сдвиг, чтобы углы оставались читаемыми
+    const shift = Math.round(light * 10 + 4);
+    return scaleHex(baseHex, 1, shift);
+  }
+  const factor = 0.93 + light * 0.065;
+  return scaleHex(baseHex, factor);
+}
+
+/** Непрозрачный цвет ребра угла/плинтуса, гармонирующий с цветом стены. */
+function wallEdgeHex(wallFillHex: string): string {
+  const lum = luminance(wallFillHex);
+  return lum < 0.22 ? scaleHex(wallFillHex, 1, 20) : scaleHex(wallFillHex, 0.83);
+}
+
+/** Контрастный цвет шва для выбранного цвета пола. */
+function floorSeamHex(baseHex: string, strength: number): string {
+  const lum = luminance(baseHex);
+  if (lum < 0.28) return scaleHex(baseHex, 1, Math.round(22 * strength));
+  return scaleHex(baseHex, 1 - 0.24 * strength);
+}
+
+/* БЛОК: Векторная математика и перспективная камера */
+type V3 = [number, number, number];
+
+const vsub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vdot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vcross = (a: V3, b: V3): V3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const vnorm = (a: V3): V3 => {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+
+interface Cam {
+  pos: V3;
+  f: V3;
+  r: V3;
+  u: V3;
+}
+
+function makeCam(pos: V3, yawDeg: number, pitchDeg: number): Cam {
+  const yaw = (yawDeg * Math.PI) / 180;
+  const pitch = (pitchDeg * Math.PI) / 180;
+  const f: V3 = [Math.cos(pitch) * Math.cos(yaw), Math.sin(pitch), Math.cos(pitch) * Math.sin(yaw)];
+  const r = vnorm(vcross(f, [0, 1, 0]));
+  const u = vcross(r, f);
+  return { pos, f, r, u };
+}
+
+function toCam(p: V3, cam: Cam): V3 {
+  const d = vsub(p, cam.pos);
+  return [vdot(d, cam.r), vdot(d, cam.u), vdot(d, cam.f)];
+}
+
+function clipPolyNear(pts: V3[]): V3[] {
+  const out: V3[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const aIn = a[2] >= NEAR;
+    const bIn = b[2] >= NEAR;
+    if (aIn) out.push(a);
+    if (aIn !== bIn) {
+      const t = (NEAR - a[2]) / (b[2] - a[2]);
+      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), NEAR]);
+    }
+  }
+  return out;
+}
+
+function clipSegNear(a: V3, b: V3): [V3, V3] | null {
+  const aIn = a[2] >= NEAR;
+  const bIn = b[2] >= NEAR;
+  if (!aIn && !bIn) return null;
+  if (aIn && bIn) return [a, b];
+  const t = (NEAR - a[2]) / (b[2] - a[2]);
+  const mid: V3 = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), NEAR];
+  return aIn ? [a, mid] : [mid, b];
+}
+
+function subtractIntervals(intervals: [number, number][], cuts: [number, number][]): [number, number][] {
+  if (cuts.length === 0) return intervals;
+  let res = intervals;
+  for (const [c1, c2] of cuts) {
+    const next: [number, number][] = [];
+    for (const [a, b] of res) {
+      if (c2 <= a + 1e-4 || c1 >= b - 1e-4) {
+        next.push([a, b]);
+      } else {
+        if (c1 > a + 1e-4) next.push([a, c1]);
+        if (c2 < b - 1e-4) next.push([c2, b]);
+      }
+    }
+    res = next;
+  }
+  return res;
+}
+
+/** Примитив отрисовки в строгом порядке художника (от дальних слоёв к ближним). */
+export type ScenePrimitive =
+  | {
+      kind: "poly";
+      cam: V3[];
+      fill: string;
+      stroke?: string;
+      strokeWidth?: number;
+      tag?: "wall" | "plenum" | "angle" | "floor" | "slab" | "barSide" | "barBottom" | "light" | "shadow";
+    }
+  | {
+      kind: "line";
+      a: V3;
+      b: V3;
+      color: string;
+      width: number;
+      tag?: "wallEdge" | "floorSeam" | "hanger" | "lightFrame" | "barBottom";
+    };
+
+export interface SceneStyleOptions {
+  wallColorId?: string;
+  floorType?: GrilyatoFloorType;
+  floorColorId?: string;
+  /** Дополнительный зум колесом мыши (ограничен 0.45x..1.9x в buildScene). */
+  wheelZoom?: number;
+}
+
+export interface Scene {
+  /** Единый упорядоченный список примитивов (строгий painter's order без просвечивания). */
+  items: ScenePrimitive[];
+  /** Списки для отладки и автопроверок. */
+  polys: Extract<ScenePrimitive, { kind: "poly" }>[];
+  lines: Extract<ScenePrimitive, { kind: "line" }>[];
+  K: number;
+  cx: number;
+  cy: number;
+  camPos: V3;
+  camHeightM: number;
+  plenumM: number;
+  viewMode: Grilyato3DViewMode;
+  hiddenWallCount: number;
+  barWidthM: number;
+  barHeightM: number;
+  wallHex: string;
+  floorHex: string;
+  floorType: GrilyatoFloorType;
+  lightCount: number;
+}
+
+function getRoomPolygon(input: CalcInput, plan: GrilyatoPlanLayout): RoomPoint[] {
+  if (plan.polygonMm && plan.polygonMm.length >= 3) {
+    return plan.polygonMm.map((p) => ({ x: p.xMm / 1000, y: p.yMm / 1000 }));
+  }
+  const L = Math.min(200, Math.max(0.3, input.length));
+  const W = Math.min(200, Math.max(0.3, input.width));
+  return [
+    { x: 0, y: 0 },
+    { x: L, y: 0 },
+    { x: L, y: W },
+    { x: 0, y: W },
+  ];
+}
+
+/** Точная топологическая сортировка вертикальных стен от дальних к ближним относительно 2D-камеры. */
+function sortWallsBackToFront(walls: VisibleWallSpan[], cam2: RoomPoint): VisibleWallSpan[] {
+  const n = walls.length;
+  if (n <= 1) return walls;
+
+  const midDist2 = walls.map((w) => {
+    const mx = (w.a.x + w.b.x) * 0.5 - cam2.x;
+    const my = (w.a.y + w.b.y) * 0.5 - cam2.y;
+    return mx * mx + my * my;
+  });
+
+  // Ребро u -> v означает: u должна быть нарисована РАНЬШЕ (дальше), чем v
+  const edges: number[][] = Array.from({ length: n }, () => []);
+  const indeg = new Array<number>(n).fill(0);
+
+  const sideOfLine = (p: RoomPoint, a: RoomPoint, b: RoomPoint) =>
+    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+
+  const eps = 1e-4;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const wi = walls[i];
+      const wj = walls[j];
+      const ci = sideOfLine(cam2, wi.a, wi.b);
+      const ja = sideOfLine(wj.a, wi.a, wi.b);
+      const jb = sideOfLine(wj.b, wi.a, wi.b);
+
+      if (Math.abs(ci) > eps) {
+        const s = ci > 0 ? 1 : -1;
+        const sa = ja * s;
+        const sb = jb * s;
+        if (sa >= -eps && sb >= -eps && (sa > eps || sb > eps)) {
+          // wj со стороны камеры относительно wi => wi рисуем раньше wj
+          edges[i].push(j);
+          indeg[j]++;
+          continue;
+        }
+        if (sa <= eps && sb <= eps && (sa < -eps || sb < -eps)) {
+          // wj с обратной стороны от wi => wj рисуем раньше wi
+          edges[j].push(i);
+          indeg[i]++;
+          continue;
+        }
+      }
+
+      const cj = sideOfLine(cam2, wj.a, wj.b);
+      const ia = sideOfLine(wi.a, wj.a, wj.b);
+      const ib = sideOfLine(wi.b, wj.a, wj.b);
+      if (Math.abs(cj) > eps) {
+        const s = cj > 0 ? 1 : -1;
+        const sa = ia * s;
+        const sb = ib * s;
+        if (sa >= -eps && sb >= -eps && (sa > eps || sb > eps)) {
+          edges[j].push(i);
+          indeg[i]++;
+        } else if (sa <= eps && sb <= eps && (sa < -eps || sb < -eps)) {
+          edges[i].push(j);
+          indeg[j]++;
+        }
+      }
+    }
+  }
+
+  // Алгоритм Кана с выбором самой дальней стены при равной готовности
+  const used = new Array<boolean>(n).fill(false);
+  const out: VisibleWallSpan[] = [];
+  for (let step = 0; step < n; step++) {
+    let pick = -1;
+    let bestD = -1;
+    for (let i = 0; i < n; i++) {
+      if (!used[i] && indeg[i] === 0 && midDist2[i] > bestD) {
+        bestD = midDist2[i];
+        pick = i;
+      }
+    }
+    if (pick === -1) {
+      // Редкий циклический случай — берём самую дальнюю оставшуюся стену
+      for (let i = 0; i < n; i++) {
+        if (!used[i] && midDist2[i] > bestD) {
+          bestD = midDist2[i];
+          pick = i;
+        }
+      }
+    }
+    used[pick] = true;
+    out.push(walls[pick]);
+    for (const nxt of edges[pick]) indeg[nxt]--;
+  }
+  return out;
+}
+
+interface FloorTilePatch {
+  pts: RoomPoint[];
+  fill: string;
+}
+
+interface Seg2D {
+  a: RoomPoint;
+  b: RoomPoint;
+  color: string;
+  wM: number;
+  minPx: number;
+  maxPx: number;
+}
+
+interface Bar2D {
+  axis: "x" | "z";
+  /** Координата оси рейки (x для axis="z", z для axis="x"). */
+  pos: number;
+  start: number;
+  end: number;
+  /** Нижняя и верхняя отметка рейки по высоте (по умолчанию ceilBotY..ceilTopY, высота 40 мм). */
+  yBot?: number;
+  yTop?: number;
+}
+
+interface LightQuad2D {
+  pts: RoomPoint[];
+  innerPts: RoomPoint[];
+  /** Вертикальная отметка плоскости светильника (по умолчанию ceilBotY). */
+  y?: number;
+}
+
+interface HangerSeg2D {
+  x: number;
+  y: number;
+  /** Нижняя точка подвеса (в покое = ceilTopY; при спуске едет от slabY вниз). */
+  yBot?: number;
+}
+
+interface RegionData {
+  /** Выпуклые 2D-многоугольники пола/плиты перекрытия внутри области. */
+  floorPolys: RoomPoint[][];
+  floorPatches: FloorTilePatch[];
+  floorSeams: Seg2D[];
+  walls: VisibleWallSpan[];
+  /** Внешние торцы потолка (40 мм), которые видны при скрытых передних стенах в режиме «Снаружи». */
+  openRimWalls: [RoomPoint, RoomPoint][];
+  hangers: HangerSeg2D[];
+  bars: Bar2D[];
+  lights: LightQuad2D[];
+}
+
+/* ============================================================================
+ * БЛОК: Поэтапная анимация монтажа потолка Грильято (кнопка «Автоматически»)
+ * ЗА ЧТО ОТВЕЧАЕТ: Определяет строгий порядок монтажа:
+ *   1. Установка периметрального угла PL19×24
+ *   2. Установка направляющих 2,4 м и евро-подвесов
+ *   3. Установка направляющих 1,2 м (только при наличии — для ячейки 100×100)
+ *   4. Установка направляющих 0,6 м
+ *   5. Установка светильников 600×600 (с их 4 подвесами) и блоков 600×600
+ * ========================================================================= */
+export type GrilyatoBuildStageId = "angle" | "g24" | "g12" | "g06" | "modules";
+
+export interface GrilyatoBuildStage {
+  id: GrilyatoBuildStageId;
+  label: string;
+  durationMs: number;
+}
+
+export interface GrilyatoBuildAnimState {
+  angleProgress: number;
+  g24Progress: number;
+  g12Progress: number;
+  g06Progress: number;
+  lightsProgress: number;
+  modulesProgress: number;
+  activeStage: GrilyatoBuildStageId | "done";
+  stageIndex: number;
+  stageCount: number;
+  stageLabel: string;
+  totalProgress: number;
+}
+
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+
+/** Вычисляет локальный прогресс (0..1) для i-го элемента из n с мягким перекрытием волн. */
+function staggerItemProgress(globalProgress: number, idx: number, count: number, overlap = 0.6): number {
+  if (count <= 0) return 1;
+  if (globalProgress <= 0) return 0;
+  if (globalProgress >= 1) return 1;
+  if (count === 1) return clamp(globalProgress, 0, 1);
+  const window = 1 / (1 + (count - 1) * (1 - overlap));
+  const start = idx * window * (1 - overlap);
+  return clamp((globalProgress - start) / window, 0, 1);
+}
+
+/** Объединяет смежные отрезки [a, b] на одной линии. */
+function mergeIntervals(spans: [number, number][]): [number, number][] {
+  if (spans.length <= 1) return spans;
+  const sorted = [...spans].sort((u, v) => u[0] - v[0]);
+  const out: [number, number][] = [[sorted[0][0], sorted[0][1]]];
+  for (let i = 1; i < sorted.length; i++) {
+    const last = out[out.length - 1];
+    if (sorted[i][0] <= last[1] + 2e-3) {
+      last[1] = Math.max(last[1], sorted[i][1]);
+    } else {
+      out.push([sorted[i][0], sorted[i][1]]);
+    }
+  }
+  return out;
+}
+
+/** Возвращает упорядоченный список этапов монтажа для текущего плана Грильято. */
+export function getBuildAnimationTimeline(plan: GrilyatoPlanLayout): GrilyatoBuildStage[] {
+  const stages: GrilyatoBuildStage[] = [
+    { id: "angle", label: "Установка периметрального угла", durationMs: 1350 },
+  ];
+  if (plan.g24Segments.length > 0 || plan.hangers.length > 0) {
+    stages.push({ id: "g24", label: "Установка направляющих 2,4 м и подвесов", durationMs: 2100 });
+  }
+  if (plan.is100 && plan.g12Segments.length > 0) {
+    stages.push({ id: "g12", label: "Установка направляющих 1,2 м", durationMs: 1350 });
+  }
+  if (plan.g06Segments.length > 0) {
+    stages.push({ id: "g06", label: "Установка направляющих 0,6 м", durationMs: 1450 });
+  }
+  stages.push({
+    id: "modules",
+    label:
+      plan.lights.length > 0
+        ? "Установка светильников и блоков 600×600"
+        : "Установка блоков 600×600",
+    durationMs: plan.lights.length > 0 ? 2750 : 2250,
+  });
+  return stages;
+}
+
+/** Вычисляет прогресс каждого этапа анимации по прошедшему времени elapsedMs. */
+export function computeBuildAnimState(plan: GrilyatoPlanLayout, elapsedMs: number): GrilyatoBuildAnimState {
+  const stages = getBuildAnimationTimeline(plan);
+  const totalDuration = stages.reduce((acc, s) => acc + s.durationMs, 0);
+  const clampedMs = Math.max(0, elapsedMs);
+
+  let angleProgress = 0;
+  let g24Progress = stages.some((s) => s.id === "g24") ? 0 : 1;
+  let g12Progress = stages.some((s) => s.id === "g12") ? 0 : 1;
+  let g06Progress = stages.some((s) => s.id === "g06") ? 0 : 1;
+  let lightsProgress = 0;
+  let modulesProgress = 0;
+
+  let acc = 0;
+  let activeStage: GrilyatoBuildStageId | "done" = "done";
+  let stageIndex = stages.length;
+  let stageLabel = "Монтаж завершён";
+
+  for (let i = 0; i < stages.length; i++) {
+    const st = stages[i];
+    const end = acc + st.durationMs;
+    const p = clamp((clampedMs - acc) / st.durationMs, 0, 1);
+
+    if (st.id === "angle") angleProgress = p;
+    else if (st.id === "g24") g24Progress = p;
+    else if (st.id === "g12") g12Progress = p;
+    else if (st.id === "g06") g06Progress = p;
+    else if (st.id === "modules") {
+      if (plan.lights.length > 0) {
+        // Сначала устанавливаются светильники 600×600 (вместе с 4 подвесами), затем блоки 600×600
+        lightsProgress = clamp(p / 0.36, 0, 1);
+        modulesProgress = clamp((p - 0.24) / 0.76, 0, 1);
+      } else {
+        lightsProgress = 1;
+        modulesProgress = p;
+      }
+    }
+
+    if (clampedMs < end && activeStage === "done") {
+      activeStage = st.id;
+      stageIndex = i + 1;
+      stageLabel = st.label;
+    }
+    acc = end;
+  }
+
+  return {
+    angleProgress,
+    g24Progress,
+    g12Progress,
+    g06Progress,
+    lightsProgress,
+    modulesProgress,
+    activeStage,
+    stageIndex,
+    stageCount: stages.length,
+    stageLabel,
+    totalProgress: totalDuration > 0 ? clamp(clampedMs / totalDuration, 0, 1) : 1,
+  };
+}
+
+function splitRegionByWall(
+  region: RegionData,
+  origin: RoomPoint,
+  normalAwayFromCam: RoomPoint,
+): { back: RegionData; onPlane: VisibleWallSpan[]; front: RegionData } {
+  const normalTowardCam: RoomPoint = { x: -normalAwayFromCam.x, y: -normalAwayFromCam.y };
+  const sideVal = (p: RoomPoint) =>
+    (p.x - origin.x) * normalAwayFromCam.x + (p.y - origin.y) * normalAwayFromCam.y;
+
+  const back: RegionData = {
+    floorPolys: [],
+    floorPatches: [],
+    floorSeams: [],
+    walls: [],
+    openRimWalls: [],
+    hangers: [],
+    bars: [],
+    lights: [],
+  };
+  const front: RegionData = {
+    floorPolys: [],
+    floorPatches: [],
+    floorSeams: [],
+    walls: [],
+    openRimWalls: [],
+    hangers: [],
+    bars: [],
+    lights: [],
+  };
+  const onPlane: VisibleWallSpan[] = [];
+
+  for (const fp of region.floorPolys) {
+    const bp = clipConvexHalfPlane(fp, origin, normalAwayFromCam);
+    if (bp.length >= 3) back.floorPolys.push(bp);
+    const frp = clipConvexHalfPlane(fp, origin, normalTowardCam);
+    if (frp.length >= 3) front.floorPolys.push(frp);
+  }
+
+  for (const patch of region.floorPatches) {
+    const bp = clipConvexHalfPlane(patch.pts, origin, normalAwayFromCam);
+    if (bp.length >= 3) back.floorPatches.push({ pts: bp, fill: patch.fill });
+    const frp = clipConvexHalfPlane(patch.pts, origin, normalTowardCam);
+    if (frp.length >= 3) front.floorPatches.push({ pts: frp, fill: patch.fill });
+  }
+
+  for (const s of region.floorSeams) {
+    const bs = clipSegmentHalfPlane(s.a, s.b, origin, normalAwayFromCam);
+    if (bs && Math.hypot(bs[1].x - bs[0].x, bs[1].y - bs[0].y) > 1e-4) {
+      back.floorSeams.push({ ...s, a: bs[0], b: bs[1] });
+    }
+    const fs = clipSegmentHalfPlane(s.a, s.b, origin, normalTowardCam);
+    if (fs && Math.hypot(fs[1].x - fs[0].x, fs[1].y - fs[0].y) > 1e-4) {
+      front.floorSeams.push({ ...s, a: fs[0], b: fs[1] });
+    }
+  }
+
+  for (const w of region.walls) {
+    const da = sideVal(w.a);
+    const db = sideVal(w.b);
+    if (Math.abs(da) <= 1e-3 && Math.abs(db) <= 1e-3) {
+      onPlane.push(w);
+      continue;
+    }
+    const wDx = w.b.x - w.a.x;
+    const wDy = w.b.y - w.a.y;
+    const wLen2 = wDx * wDx + wDy * wDy || 1;
+    const uA0 = w.uA ?? 0;
+    const uB0 = w.uB ?? 1;
+    const subU = (p: RoomPoint) => {
+      const t = clamp(((p.x - w.a.x) * wDx + (p.y - w.a.y) * wDy) / wLen2, 0, 1);
+      return uA0 + (uB0 - uA0) * t;
+    };
+
+    const bs = clipSegmentHalfPlane(w.a, w.b, origin, normalAwayFromCam);
+    if (bs && Math.hypot(bs[1].x - bs[0].x, bs[1].y - bs[0].y) > 2e-3) {
+      back.walls.push({
+        ...w,
+        a: bs[0],
+        b: bs[1],
+        cornerA: w.cornerA && Math.hypot(bs[0].x - w.a.x, bs[0].y - w.a.y) < 2e-3,
+        cornerB: w.cornerB && Math.hypot(bs[1].x - w.b.x, bs[1].y - w.b.y) < 2e-3,
+        uA: subU(bs[0]),
+        uB: subU(bs[1]),
+      });
+    }
+    const fs = clipSegmentHalfPlane(w.a, w.b, origin, normalTowardCam);
+    if (fs && Math.hypot(fs[1].x - fs[0].x, fs[1].y - fs[0].y) > 2e-3) {
+      front.walls.push({
+        ...w,
+        a: fs[0],
+        b: fs[1],
+        cornerA: w.cornerA && Math.hypot(fs[0].x - w.a.x, fs[0].y - w.a.y) < 2e-3,
+        cornerB: w.cornerB && Math.hypot(fs[1].x - w.b.x, fs[1].y - w.b.y) < 2e-3,
+        uA: subU(fs[0]),
+        uB: subU(fs[1]),
+      });
+    }
+  }
+
+  for (const [ra, rb] of region.openRimWalls) {
+    const bs = clipSegmentHalfPlane(ra, rb, origin, normalAwayFromCam);
+    if (bs && Math.hypot(bs[1].x - bs[0].x, bs[1].y - bs[0].y) > 2e-3) back.openRimWalls.push(bs);
+    const fs = clipSegmentHalfPlane(ra, rb, origin, normalTowardCam);
+    if (fs && Math.hypot(fs[1].x - fs[0].x, fs[1].y - fs[0].y) > 2e-3) front.openRimWalls.push(fs);
+  }
+
+  for (const h of region.hangers) {
+    if (sideVal(h) > 1e-4) back.hangers.push(h);
+    else front.hangers.push(h);
+  }
+
+  for (const bar of region.bars) {
+    const p1: RoomPoint = bar.axis === "z" ? { x: bar.pos, y: bar.start } : { x: bar.start, y: bar.pos };
+    const p2: RoomPoint = bar.axis === "z" ? { x: bar.pos, y: bar.end } : { x: bar.end, y: bar.pos };
+    const bs = clipSegmentHalfPlane(p1, p2, origin, normalAwayFromCam);
+    if (bs) {
+      const s0 = bar.axis === "z" ? bs[0].y : bs[0].x;
+      const s1 = bar.axis === "z" ? bs[1].y : bs[1].x;
+      if (Math.abs(s1 - s0) > 1e-3) {
+        back.bars.push({ ...bar, start: Math.min(s0, s1), end: Math.max(s0, s1) });
+      }
+    }
+    const fs = clipSegmentHalfPlane(p1, p2, origin, normalTowardCam);
+    if (fs) {
+      const s0 = bar.axis === "z" ? fs[0].y : fs[0].x;
+      const s1 = bar.axis === "z" ? fs[1].y : fs[1].x;
+      if (Math.abs(s1 - s0) > 1e-3) {
+        front.bars.push({ ...bar, start: Math.min(s0, s1), end: Math.max(s0, s1) });
+      }
+    }
+  }
+
+  for (const lt of region.lights) {
+    const bp = clipConvexHalfPlane(lt.pts, origin, normalAwayFromCam);
+    const bip = clipConvexHalfPlane(lt.innerPts, origin, normalAwayFromCam);
+    if (bp.length >= 3) back.lights.push({ ...lt, pts: bp, innerPts: bip.length >= 3 ? bip : bp });
+    const fp = clipConvexHalfPlane(lt.pts, origin, normalTowardCam);
+    const fip = clipConvexHalfPlane(lt.innerPts, origin, normalTowardCam);
+    if (fp.length >= 3) front.lights.push({ ...lt, pts: fp, innerPts: fip.length >= 3 ? fip : fp });
+  }
+
+  return { back, onPlane, front };
+}
+
+/** Находит непрозрачную стену, за плоскостью которой есть часть комнаты (для 2D BSP в режиме «Снаружи»). */
+function findSplittingWall(region: RegionData, cam2: RoomPoint): { wall: VisibleWallSpan; away: RoomPoint } | null {
+  for (const w of region.walls) {
+    const vx = w.b.x - w.a.x;
+    const vy = w.b.y - w.a.y;
+    const len = Math.hypot(vx, vy);
+    if (len < 0.02) continue;
+    let ax = -vy / len;
+    let ay = vx / len;
+    // Выбираем нормаль, направленную ОТ камеры
+    if ((cam2.x - w.a.x) * ax + (cam2.y - w.a.y) * ay > 0) {
+      ax = -ax;
+      ay = -ay;
+    }
+    let hasBack = false;
+    let hasFront = false;
+    const checkPt = (p: RoomPoint) => {
+      const d = (p.x - w.a.x) * ax + (p.y - w.a.y) * ay;
+      if (d > 0.015) hasBack = true;
+      else if (d < -0.015) hasFront = true;
+    };
+    for (const fp of region.floorPolys) {
+      for (const p of fp) {
+        checkPt(p);
+        if (hasBack && hasFront) return { wall: w, away: { x: ax, y: ay } };
+      }
+    }
+    for (const ow of region.walls) {
+      if (ow === w) continue;
+      checkPt(ow.a);
+      checkPt(ow.b);
+      if (hasBack && hasFront) return { wall: w, away: { x: ax, y: ay } };
+    }
+  }
+  return null;
+}
+
+/** Генерирует фактуру и швы пола в зависимости от покрытия: «Ламинат», «Керамогранит» или «Бетон». */
+function buildFloorCovering(
+  floorType: GrilyatoFloorType,
+  floorHex: string,
+  L: number,
+  W: number,
+  clipPoly: readonly RoomPoint[],
+  useClip: boolean,
+): { patches: FloorTilePatch[]; seams: Seg2D[] } {
+  const patches: FloorTilePatch[] = [];
+  const seams: Seg2D[] = [];
+  const maxDim = Math.max(L, W);
+
+  const clipRectToPoly = (x1: number, y1: number, x2: number, y2: number): RoomPoint[] | null => {
+    const rect: RoomPoint[] = [
+      { x: x1, y: y1 },
+      { x: x2, y: y1 },
+      { x: x2, y: y2 },
+      { x: x1, y: y2 },
+    ];
+    if (!useClip) return rect;
+    // Быстрая проверка, если центр и углы снаружи
+    let anyIn = pointInPolygon((x1 + x2) * 0.5, (y1 + y2) * 0.5, clipPoly);
+    if (!anyIn) {
+      for (const p of rect) {
+        if (pointInPolygon(p.x, p.y, clipPoly)) {
+          anyIn = true;
+          break;
+        }
+      }
+    }
+    if (!anyIn) return null;
+    if (isConvexPolygon(clipPoly)) {
+      let cur = rect;
+      for (let i = 0; i < clipPoly.length; i++) {
+        const a = clipPoly[i];
+        const nrm = outwardEdgeNormal(clipPoly, i);
+        cur = clipConvexHalfPlane(cur, a, { x: -nrm.x, y: -nrm.y });
+        if (cur.length < 3) return null;
+      }
+      return cur;
+    }
+    return null;
+  };
+
+  if (floorType === "laminate") {
+    // Ламинат: доски 0,20 × 1,20 м со смещением стыков вразбежку (1/3) и мягкой разницей оттенков
+    const plankW = maxDim > 24 ? 0.5 : maxDim > 12 ? 0.3 : 0.2;
+    const plankL = plankW * 6;
+    const seamMain = floorSeamHex(floorHex, 0.92);
+    const seamCross = floorSeamHex(floorHex, 0.72);
+    const tones = [
+      scaleHex(floorHex, 0.965),
+      floorHex,
+      scaleHex(floorHex, 1.035),
+      scaleHex(floorHex, 0.985),
+    ];
+
+    const rowCount = Math.ceil(W / plankW);
+    const drawBands = rowCount <= 48 && (!useClip || isConvexPolygon(clipPoly));
+
+    for (let r = 0; r < rowCount; r++) {
+      const z1 = r * plankW;
+      const z2 = Math.min(W, z1 + plankW);
+      if (z2 - z1 < 0.01) continue;
+
+      if (drawBands) {
+        const tone = tones[(r * 3 + (r >> 1)) % tones.length];
+        if (tone !== floorHex) {
+          const patch = clipRectToPoly(0, z1, L, z2);
+          if (patch) patches.push({ pts: patch, fill: tone });
+        }
+      }
+
+      if (r > 0) {
+        const intervals = useClip ? clipHorizontalLineToPolygon(z1, clipPoly) : [[0, L] as [number, number]];
+        for (const [x1, x2] of intervals) {
+          seams.push({
+            a: { x: x1, y: z1 },
+            b: { x: x2, y: z1 },
+            color: seamMain,
+            wM: 0.004,
+            minPx: 0.45,
+            maxPx: 1.45,
+          });
+        }
+      }
+
+      // Поперечные торцевые стыки досок вразбежку (смещение на 1/3 длины доски)
+      const offset = ((r % 3) * plankL) / 3 + ((r % 2) * plankL) / 6;
+      const startX = offset > 0.05 ? offset % plankL : plankL;
+      for (let x = startX; x < L - 0.03; x += plankL) {
+        if (useClip) {
+          const midZ = (z1 + z2) * 0.5;
+          if (!pointInPolygon(x, midZ, clipPoly)) continue;
+        }
+        seams.push({
+          a: { x, y: z1 },
+          b: { x, y: z2 },
+          color: seamCross,
+          wM: 0.0035,
+          minPx: 0.35,
+          maxPx: 1.15,
+        });
+      }
+    }
+  } else if (floorType === "tile") {
+    // Керамогранит: плитка 600×600 мм с аккуратными швами затирки и деликатным шахматным полутоном
+    const tileM = maxDim > 24 ? 1.2 : 0.6;
+    const grout = floorSeamHex(floorHex, 1.05);
+    const altTone = luminance(floorHex) < 0.25 ? scaleHex(floorHex, 1, 7) : scaleHex(floorHex, 0.965);
+    const cols = Math.ceil(L / tileM);
+    const rows = Math.ceil(W / tileM);
+
+    if (cols * rows <= 160 && (!useClip || isConvexPolygon(clipPoly))) {
+      for (let r = 0; r < rows; r++) {
+        const z1 = r * tileM;
+        const z2 = Math.min(W, z1 + tileM);
+        for (let c = 0; c < cols; c++) {
+          if ((r + c) % 2 === 0) continue;
+          const x1 = c * tileM;
+          const x2 = Math.min(L, x1 + tileM);
+          const patch = clipRectToPoly(x1, z1, x2, z2);
+          if (patch) patches.push({ pts: patch, fill: altTone });
+        }
+      }
+    }
+
+    for (let x = tileM; x < L - 0.01; x += tileM) {
+      const intervals = useClip ? clipVerticalLineToPolygon(x, clipPoly) : [[0, W] as [number, number]];
+      for (const [z1, z2] of intervals) {
+        seams.push({
+          a: { x, y: z1 },
+          b: { x, y: z2 },
+          color: grout,
+          wM: 0.005,
+          minPx: 0.55,
+          maxPx: 1.8,
+        });
+      }
+    }
+    for (let z = tileM; z < W - 0.01; z += tileM) {
+      const intervals = useClip ? clipHorizontalLineToPolygon(z, clipPoly) : [[0, L] as [number, number]];
+      for (const [x1, x2] of intervals) {
+        seams.push({
+          a: { x: x1, y: z },
+          b: { x: x2, y: z },
+          color: grout,
+          wM: 0.005,
+          minPx: 0.55,
+          maxPx: 1.8,
+        });
+      }
+    }
+  } else {
+    // Бетон: монолитная матовая плита с редкими деформационными швами (шаг 2,4 м) и лёгким тоном затирки
+    const jointM = maxDim > 30 ? 4.8 : 2.4;
+    const jointColor = floorSeamHex(floorHex, 0.78);
+    const sheenColor = luminance(floorHex) < 0.25 ? scaleHex(floorHex, 1, 5) : scaleHex(floorHex, 0.978);
+
+    const cols = Math.ceil(L / jointM);
+    const rows = Math.ceil(W / jointM);
+    if (cols * rows <= 48 && (!useClip || isConvexPolygon(clipPoly))) {
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if ((r + c) % 2 === 1) {
+            const patch = clipRectToPoly(
+              c * jointM,
+              r * jointM,
+              Math.min(L, (c + 1) * jointM),
+              Math.min(W, (r + 1) * jointM),
+            );
+            if (patch) patches.push({ pts: patch, fill: sheenColor });
+          }
+        }
+      }
+    }
+
+    for (let x = jointM; x < L - 0.05; x += jointM) {
+      const intervals = useClip ? clipVerticalLineToPolygon(x, clipPoly) : [[0, W] as [number, number]];
+      for (const [z1, z2] of intervals) {
+        seams.push({
+          a: { x, y: z1 },
+          b: { x, y: z2 },
+          color: jointColor,
+          wM: 0.0045,
+          minPx: 0.45,
+          maxPx: 1.35,
+        });
+      }
+    }
+    for (let z = jointM; z < W - 0.05; z += jointM) {
+      const intervals = useClip ? clipHorizontalLineToPolygon(z, clipPoly) : [[0, L] as [number, number]];
+      for (const [x1, x2] of intervals) {
+        seams.push({
+          a: { x: x1, y: z },
+          b: { x: x2, y: z },
+          color: jointColor,
+          wM: 0.0045,
+          minPx: 0.45,
+          maxPx: 1.35,
+        });
+      }
+    }
+  }
+
+  return { patches, seams };
+}
+
+/* БЛОК: Сборка 3D-сцены помещения (buildScene)
+ * ЗА ЧТО ОТВЕЧАЕТ: Строит камеру (строго на высоте 1/2 от пола = 1,5 м) и всю геометрию:
+ *   — 100% непрозрачные стены с точным удалением/перекрытием скрытых стен и их контуров;
+ *   — пол с выбранным покрытием («Ламинат», «Керамогранит», «Бетон») и цветом;
+ *   — потолок Грильято с реальными 3D-рейками сечением 10 × 40 мм в цвет потолка;
+ *   — светильники 600×600 с вырезом внутренних реек «мама»/«папа» и 4 угловыми подвесами. */
+/* БЛОК: Точные позиции рёбер решётки по каждому модулю 600×600 (buildCeilingRibPositions)
+ * ЗА ЧТО ОТВЕЧАЕТ: Возвращает отсортированные позиции всех рёбер вдоль оси в миллиметрах:
+ *   границы каждого модуля 600×600 + внутренние рёбра с шагом ячейки точно по спецификации
+ *   «Размер ячейки» (50×50 — 11 рёбер, 75×75 — 7, 100×100 — 5 на блок). Границы модулей
+ *   присутствуют ВСЕГДА, поэтому решётка не «расплывается» у стен и на подрезках.
+ * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: GrilyatoAxisSummary (раскладка модулей) и размер ячейки cellMm.
+ * КАК ИЗМЕНИТЬ: Менять не требуется — число рёбер вычисляется по шагу ячейки. */
+export function buildCeilingRibPositions(axis: GrilyatoAxisSummary, cellMm: number): number[] {
+  const out = new Set<number>();
+  let pos = 0;
+  const spans = grilyatoAxisSpans(axis);
+  for (const span of spans) {
+    out.add(Math.round(pos));
+    const ribs = countModuleRibs(span, cellMm);
+    for (let k = 1; k <= ribs; k++) {
+      const p = pos + k * cellMm;
+      if (p < pos + span - 0.5) out.add(Math.round(p));
+    }
+    pos += span;
+    out.add(Math.round(pos));
+  }
+  return Array.from(out).sort((a, b) => a - b);
+}
+
+export const GRILYATO_3D_WHEEL_ZOOM_MIN = 0.45;
+export const GRILYATO_3D_WHEEL_ZOOM_MAX = 1.9;
+
+export function buildScene(
+  input: CalcInput,
+  plan: GrilyatoPlanLayout,
+  yaw: number,
+  pitch: number,
+  viewMode: Grilyato3DViewMode = "corner",
+  zoom: Grilyato3DZoom = "1x",
+  style: SceneStyleOptions = {},
+  anim?: GrilyatoBuildAnimState | null,
+): Scene {
+  const poly = getRoomPolygon(input, plan);
+  const L = Math.min(200, Math.max(0.3, plan.lengthMm / 1000));
+  const W = Math.min(200, Math.max(0.3, plan.widthMm / 1000));
+  const H = ROOM_HEIGHT_M;
+  const camY = H / 2;
+  const plenumM = Math.min(2.5, Math.max(0.12, input.hangerLen / 1000));
+  const slabY = H + plenumM;
+  const ceilTopY = H;
+  const ceilBotY = H - GRILYATO_BAR_HEIGHT_M;
+  const halfBarW = GRILYATO_BAR_WIDTH_M * 0.5;
+
+  const pal = CEILING_PALETTE[input.colorId] ?? CEILING_PALETTE.black;
+  const wallHex = getGrilyatoWallColor(style.wallColorId ?? DEFAULT_GRILYATO_WALL_COLOR).hex;
+  const floorType: GrilyatoFloorType = style.floorType ?? DEFAULT_GRILYATO_FLOOR_TYPE;
+  const floorHex = getGrilyatoFloorColor(style.floorColorId ?? DEFAULT_GRILYATO_FLOOR_COLOR).hex;
+
+  const isCustom = Boolean(plan.polygonMm && plan.polygonMm.length >= 3);
+  const focalBase = viewMode === "outside" ? FOCAL_OUTSIDE_1X : FOCAL_INSIDE_1X;
+  /** Масштаб колесом мыши ограничен: не слишком крупно и не слишком мелко (0.45x..1.9x от базового фокуса). */
+  const K = clamp(focalBase * zoomFocalFactor(zoom) * (style.wheelZoom ?? 1), focalBase * GRILYATO_3D_WHEEL_ZOOM_MIN, focalBase * GRILYATO_3D_WHEEL_ZOOM_MAX);
+  const vHalf = Math.atan2(VIEW_H / 2, K);
+
+  // 1. Положение и ориентация камеры
+  let camPos: V3;
+  let cam: Cam;
+
+  if (viewMode === "center") {
+    const centerPt = isCustom ? findInteriorCenter(poly) : { x: L / 2, y: W / 2 };
+    camPos = [centerPt.x, camY, centerPt.y];
+    const yaw0 = (Math.atan2(W - centerPt.y, L - centerPt.x) * 180) / Math.PI;
+    const dHalf = Math.max(0.35, Math.hypot(L / 2, W / 2));
+    const eCeil = Math.atan2(ceilTopY - camY, dHalf);
+    const eFloor = Math.atan2(-camY, dHalf);
+    let pitch0 = clamp(eCeil * 0.55 + 0.14, 0.12, 0.78);
+    if (eCeil - eFloor < vHalf * 1.9) {
+      pitch0 = clamp(pitch0, eCeil - vHalf + 0.05, eFloor + vHalf - 0.03);
+    }
+    const finalPitchDeg = (clamp(pitch0 + pitch, -0.88, 1.32) * 180) / Math.PI;
+    cam = makeCam(camPos, yaw0 + yaw, finalPitchDeg);
+  } else if (viewMode === "outside") {
+    const midX = L / 2;
+    const midZ = W / 2;
+    const orbitRad = ((-126 + yaw) * Math.PI) / 180;
+    const dirX = Math.cos(orbitRad);
+    const dirZ = Math.sin(orbitRad);
+
+    const rightX = -dirZ;
+    const rightZ = dirX;
+    const tanH = (VIEW_W * 0.43) / focalBase;
+    const tanV = (VIEW_H * 0.42) / focalBase;
+    const targetY = slabY * 0.5;
+    let dist = 1.6;
+    for (const p of poly) {
+      const dx = p.x - midX;
+      const dz = p.y - midZ;
+      const towardCam = dx * dirX + dz * dirZ;
+      const lateral = Math.abs(dx * rightX + dz * rightZ);
+      dist = Math.max(dist, towardCam + lateral / tanH);
+      for (const y of [-0.04, slabY]) {
+        const vert = Math.abs(y - targetY) + Math.abs(targetY - camY) * 0.25;
+        dist = Math.max(dist, towardCam + vert / tanV);
+      }
+      dist = Math.max(dist, towardCam + 0.9);
+    }
+    dist *= 1.06;
+
+    camPos = [midX + dirX * dist, camY, midZ + dirZ * dist];
+    const lookYawDeg = (Math.atan2(midZ - camPos[2], midX - camPos[0]) * 180) / Math.PI;
+    // В режиме «Снаружи» камера вращается только влево/вправо (наклон фиксирован)
+    const basePitchDeg = (Math.atan2(targetY - camY, dist) * 180) / Math.PI;
+    cam = makeCam(camPos, lookYawDeg, basePitchDeg);
+  } else {
+    let cornerPos: RoomPoint;
+    let targetPt: RoomPoint;
+    if (isCustom) {
+      const found = findInteriorCornerCamera(poly);
+      cornerPos = found.pos;
+      targetPt = found.target;
+    } else {
+      const inset = Math.min(0.32, L * 0.12, W * 0.12);
+      cornerPos = { x: inset, y: inset };
+      targetPt = { x: L, y: W };
+    }
+    camPos = [cornerPos.x, camY, cornerPos.y];
+    const yaw0 = (Math.atan2(targetPt.y - cornerPos.y, targetPt.x - cornerPos.x) * 180) / Math.PI;
+    const dFar = Math.max(0.35, Math.hypot(targetPt.x - cornerPos.x, targetPt.y - cornerPos.y));
+    const dCenter = Math.max(0.25, dFar * 0.52);
+    const aimCeil = Math.atan2(ceilTopY - camY, dCenter);
+    const lo = Math.atan2(ceilTopY - camY, dFar) - vHalf + 0.04;
+    const hi = Math.atan2(-camY, dFar) + vHalf - 0.04;
+    let pitch0 = lo <= hi ? clamp(aimCeil * 0.72, lo, hi) : Math.max(lo, aimCeil * 0.85);
+    pitch0 = clamp(pitch0, 0.08, 1.05);
+    const finalPitchDeg = (clamp(pitch0 + pitch, -0.68, 1.26) * 180) / Math.PI;
+    cam = makeCam(camPos, yaw0 + yaw, finalPitchDeg);
+  }
+
+  const cam2: RoomPoint = { x: camPos[0], y: camPos[2] };
+
+  // 2. Определяем область видимости (внутри — точный 2D visibility polygon, снаружи — без передних стен)
+  const useInteriorVis = viewMode !== "outside" && !isConvexPolygon(poly);
+  const vis2D = useInteriorVis ? computeVisibilityFromPoint(cam2, poly) : null;
+  const clipPoly = vis2D ? vis2D.polygon : poly;
+  const needClip = isCustom || Boolean(vis2D);
+
+  let visibleWalls: VisibleWallSpan[] = [];
+  const openRimWalls: [RoomPoint, RoomPoint][] = [];
+  let hiddenWallCount = 0;
+
+  if (vis2D) {
+    visibleWalls = vis2D.walls;
+    hiddenWallCount = Math.max(0, poly.length - new Set(vis2D.walls.map((w) => w.wallIdx)).size);
+  } else {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const nrm = outwardEdgeNormal(poly, i);
+      const mx = (a.x + b.x) * 0.5;
+      const mz = (a.y + b.y) * 0.5;
+      const facing = nrm.x * (camPos[0] - mx) + nrm.y * (camPos[2] - mz);
+      if (viewMode === "outside" && facing > 0.002) {
+        // Передняя стена перекрывает обзор потолка — полностью скрываем её
+        hiddenWallCount++;
+        openRimWalls.push([a, b]);
+      } else {
+        visibleWalls.push({
+          wallIdx: i,
+          a,
+          b,
+          nx: nrm.x,
+          ny: nrm.y,
+          cornerA: true,
+          cornerB: true,
+        });
+      }
+    }
+  }
+
+  const floorTris: RoomPoint[][] = vis2D
+    ? vis2D.triangles.map(([a, b, c]) => [a, b, c])
+    : triangulatePolygon(poly).map(([a, b, c]) => [a, b, c]);
+
+  // 3. Покрытие и швы пола
+  const { patches: floorPatches, seams: floorSeams } = buildFloorCovering(
+    floorType,
+    floorHex,
+    L,
+    W,
+    clipPoly,
+    needClip,
+  );
+
+  const isAnimating = Boolean(anim && anim.activeStage !== "done");
+  const angleProgress = isAnimating ? clamp(anim!.angleProgress, 0, 1) : 1;
+
+  // Предрасчёт интервалов периметра по стенам для анимации пристенного угла PL19×24
+  const wallPerimRanges: [number, number][] = [];
+  let totalPerimM = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const el = Math.hypot(b.x - a.x, b.y - a.y);
+    wallPerimRanges.push([totalPerimM, totalPerimM + el]);
+    totalPerimM += el;
+  }
+
+  // В режиме «Снаружи» при анимации открытый торец появляется с блоками 600×600
+  if (isAnimating && anim!.modulesProgress < 0.85) {
+    openRimWalls.length = 0;
+  }
+
+  // 4. Светильники 600×600 (в метрах)
+  const lightRectsM = (plan.lights ?? []).map((lt) => ({
+    key: lt.key,
+    x1: lt.xMm / 1000,
+    z1: lt.yMm / 1000,
+    x2: (lt.xMm + lt.wMm) / 1000,
+    z2: (lt.yMm + lt.hMm) / 1000,
+  }));
+
+  const lights2D: LightQuad2D[] = [];
+  const visibleLightProgress: number[] = [];
+  const lightsProg = isAnimating ? anim!.lightsProgress : 1;
+  for (let idx = 0; idx < lightRectsM.length; idx++) {
+    const lr = lightRectsM[idx];
+    const u = isAnimating ? staggerItemProgress(lightsProg, idx, lightRectsM.length, 0.55) : 1;
+    visibleLightProgress.push(u);
+    if (u <= 0.01) continue;
+    if (vis2D) {
+      const cx = (lr.x1 + lr.x2) * 0.5;
+      const cz = (lr.z1 + lr.z2) * 0.5;
+      const anyVis =
+        pointInPolygon(cx, cz, clipPoly) ||
+        pointInPolygon(lr.x1 + 0.02, lr.z1 + 0.02, clipPoly) ||
+        pointInPolygon(lr.x2 - 0.02, lr.z1 + 0.02, clipPoly) ||
+        pointInPolygon(lr.x2 - 0.02, lr.z2 - 0.02, clipPoly) ||
+        pointInPolygon(lr.x1 + 0.02, lr.z2 - 0.02, clipPoly);
+      if (!anyVis) continue;
+    }
+    // Сначала опускаются 4 подвеса (u 0..0.35), затем корпус светильника поднимается на место (u 0.2..1)
+    const bodyU = clamp((u - 0.2) / 0.8, 0, 1);
+    if (bodyU <= 0.01) continue;
+    const yLift = isAnimating ? -(1 - easeOutCubic(bodyU)) * 0.22 : 0;
+    const pad = halfBarW;
+    const inset = 0.035;
+    lights2D.push({
+      y: ceilBotY + yLift,
+      pts: [
+        { x: lr.x1 + pad, y: lr.z1 + pad },
+        { x: lr.x2 - pad, y: lr.z1 + pad },
+        { x: lr.x2 - pad, y: lr.z2 - pad },
+        { x: lr.x1 + pad, y: lr.z2 - pad },
+      ],
+      innerPts: [
+        { x: lr.x1 + inset, y: lr.z1 + inset },
+        { x: lr.x2 - inset, y: lr.z1 + inset },
+        { x: lr.x2 - inset, y: lr.z2 - inset },
+        { x: lr.x1 + inset, y: lr.z2 - inset },
+      ],
+    });
+  }
+
+  // 5. Подвесы и бары (статический режим или поэтапная сборка)
+  const hangers: HangerSeg2D[] = [];
+  const bars: Bar2D[] = [];
+  /* Точные рёбра по каждому модулю согласно «Размеру ячейки»: границы 600×600 всегда,
+     внутри — 11 / 7 / 5 рёбер с шагом 50 / 75 / 100 мм. */
+  const ribXs = buildCeilingRibPositions(plan.axisX, plan.cellMm);
+  const ribZs = buildCeilingRibPositions(plan.axisY, plan.cellMm);
+  const modSetX = new Set(plan.colBreaksMm);
+  const modSetZ = new Set(plan.rowBreaksMm);
+  /* Предел числа решёточных линий для отрисовки. Важно: лимит общий для ОБЕИХ осей,
+     поэтому сетка всегда остаётся двумерной (и продольные, и поперечные рейки),
+     а не превращается в «односторонние» полосы. Границы модулей 600×600 сохраняются всегда. */
+  const maxBarsPerAxis = viewMode === "outside" ? 320 : 380;
+  const ribStride = Math.max(
+    1,
+    Math.ceil(Math.max(ribXs.length, ribZs.length) / maxBarsPerAxis),
+  );
+  /* Внутренние рёбра прореживаем одинаково по обеим осям. Дополнительно гарантируем,
+     что в КАЖДОМ блоке 600×600 остаётся хотя бы одно внутреннее ребро каждого направления,
+     иначе при ячейке 50×50 блоки выглядели бы «односторонними» (только рамка или только
+     линии одного направления). При обычных помещениях до ~19 м шаг = 1 — видны ВСЕ рёбра. */
+  const buildKeptRibs = (ribs: number[], modSet: Set<number>): Set<number> => {
+    const kept = new Set<number>();
+    let justAfterBoundary = false;
+    for (let i = 0; i < ribs.length; i++) {
+      const mm = ribs[i];
+      if (modSet.has(mm)) {
+        kept.add(mm);
+        justAfterBoundary = true;
+        continue;
+      }
+      const isFirstInner = justAfterBoundary;
+      justAfterBoundary = false;
+      if (i % ribStride === 0 || isFirstInner) kept.add(mm);
+    }
+    return kept;
+  };
+  const keptX = buildKeptRibs(ribXs, modSetX);
+  const keptZ = buildKeptRibs(ribZs, modSetZ);
+  const keepX = (mm: number) => keptX.has(mm);
+  const keepZ = (mm: number) => keptZ.has(mm);
+  const horizontal = plan.options.railDirection === "length";
+
+  /* Отсечение линии по контуру помещения. Для линий, лежащих ровно на границе
+     (стены построенного помещения), обычный clip возвращает пусто — сдвигаем луч
+     на половину толщины рейки внутрь, чтобы рамка 600×600 у стены не пропадала. */
+  const clipAxisLine = (axis: "x" | "z", pos: number): [number, number][] => {
+    const base = axis === "z"
+      ? clipVerticalLineToPolygon(pos, clipPoly)
+      : clipHorizontalLineToPolygon(pos, clipPoly);
+    if (base.length > 0 || !needClip) return base;
+    const eps = halfBarW * 0.9;
+    const nudged = axis === "z"
+      ? [...clipVerticalLineToPolygon(pos + eps, clipPoly), ...clipVerticalLineToPolygon(pos - eps, clipPoly)]
+      : [...clipHorizontalLineToPolygon(pos + eps, clipPoly), ...clipHorizontalLineToPolygon(pos - eps, clipPoly)];
+    return mergeIntervals(nudged);
+  };
+
+  const pushClippedBar = (
+    axis: "x" | "z",
+    pos: number,
+    start: number,
+    end: number,
+    yBot?: number,
+    yTop?: number,
+  ) => {
+    const a0 = Math.min(start, end);
+    const a1 = Math.max(start, end);
+    if (a1 - a0 <= 0.005) return;
+    const segs = needClip ? clipAxisLine(axis, pos) : ([[0, axis === "z" ? W : L]] as [number, number][]);
+    for (const [c0, c1] of segs) {
+      const s0 = Math.max(a0, c0);
+      const s1 = Math.min(a1, c1);
+      if (s1 - s0 > 0.005) bars.push({ axis, pos, start: s0, end: s1, yBot, yTop });
+    }
+  };
+
+  if (!isAnimating) {
+    // Обычный режим: весь собранный потолок целиком
+    const hangStride = Math.max(1, Math.ceil(plan.hangers.length / 260));
+    for (let i = 0; i < plan.hangers.length; i += hangStride) {
+      const h = plan.hangers[i];
+      const pt = { x: h.xMm / 1000, y: h.yMm / 1000 };
+      if (vis2D && !pointInPolygon(pt.x, pt.y, clipPoly)) continue;
+      hangers.push(pt);
+    }
+    const lightHangStride = Math.max(1, Math.ceil((lightRectsM.length * 4) / 160));
+    let lhIdx = 0;
+    for (const lr of lightRectsM) {
+      const offs: RoomPoint[] = [
+        { x: lr.x1 + 0.045, y: lr.z1 + 0.045 },
+        { x: lr.x2 - 0.045, y: lr.z1 + 0.045 },
+        { x: lr.x2 - 0.045, y: lr.z2 - 0.045 },
+        { x: lr.x1 + 0.045, y: lr.z2 - 0.045 },
+      ];
+      for (const pt of offs) {
+        if (lhIdx++ % lightHangStride !== 0) continue;
+        if (vis2D && !pointInPolygon(pt.x, pt.y, clipPoly)) continue;
+        hangers.push(pt);
+      }
+    }
+
+    for (const xMm of ribXs) {
+      if (!keepX(xMm)) continue;
+      const x = xMm / 1000;
+      let intervals = needClip ? clipAxisLine("z", x) : ([[0, W]] as [number, number][]);
+      if (lightRectsM.length > 0 && intervals.length > 0) {
+        const cuts: [number, number][] = [];
+        for (const lr of lightRectsM) {
+          if (x > lr.x1 + 0.008 && x < lr.x2 - 0.008) {
+            cuts.push([lr.z1 + halfBarW, lr.z2 - halfBarW]);
+          }
+        }
+        intervals = subtractIntervals(intervals, cuts);
+      }
+      for (const [z1, z2] of intervals) {
+        if (z2 - z1 > 0.005) bars.push({ axis: "z", pos: x, start: z1, end: z2 });
+      }
+    }
+    for (const zMm of ribZs) {
+      if (!keepZ(zMm)) continue;
+      const z = zMm / 1000;
+      let intervals = needClip ? clipAxisLine("x", z) : ([[0, L]] as [number, number][]);
+      if (lightRectsM.length > 0 && intervals.length > 0) {
+        const cuts: [number, number][] = [];
+        for (const lr of lightRectsM) {
+          if (z > lr.z1 + 0.008 && z < lr.z2 - 0.008) {
+            cuts.push([lr.x1 + halfBarW, lr.x2 - halfBarW]);
+          }
+        }
+        intervals = subtractIntervals(intervals, cuts);
+      }
+      for (const [x1, x2] of intervals) {
+        if (x2 - x1 > 0.005) bars.push({ axis: "x", pos: z, start: x1, end: x2 });
+      }
+    }
+  } else {
+    // ПОЭТАПНАЯ СБОРКА
+    const g24Prog = anim!.g24Progress;
+    const g12Prog = anim!.g12Progress;
+    const g06Prog = anim!.g06Progress;
+    const modulesProg = anim!.modulesProgress;
+
+    // Этап 2: Направляющие 2,4 м и евро-подвесы по линиям
+    if (g24Prog > 0) {
+      const lineKeys = Array.from(
+        new Set([
+          ...plan.g24Segments.map((s) => (horizontal ? s.y1Mm : s.x1Mm)),
+          ...plan.hangers.map((h) => (horizontal ? h.yMm : h.xMm)),
+        ]),
+      ).sort((a, b) => a - b);
+      const lineRank = new Map(lineKeys.map((k, idx) => [k, idx] as const));
+      const nLines = Math.max(1, lineKeys.length);
+
+      // Подвесы на линиях 2,4 м (опускаются сверху вниз в начале каждой линии)
+      const hangStride = Math.max(1, Math.ceil(plan.hangers.length / 260));
+      for (let i = 0; i < plan.hangers.length; i += hangStride) {
+        const h = plan.hangers[i];
+        const lIdx = lineRank.get(horizontal ? h.yMm : h.xMm) ?? 0;
+        const lineU = staggerItemProgress(g24Prog, lIdx, nLines, 0.55);
+        if (lineU <= 0.01) continue;
+        const dropU = easeOutCubic(clamp(lineU / 0.48, 0, 1));
+        const x = h.xMm / 1000;
+        const y = h.yMm / 1000;
+        if (vis2D && !pointInPolygon(x, y, clipPoly)) continue;
+        hangers.push({ x, y, yBot: slabY - (slabY - ceilTopY) * dropU });
+      }
+
+      // Сегменты несущих 2,4 м (устанавливаются вслед за подвесами вдоль каждой линии)
+      const segsByLine = new Map<number, typeof plan.g24Segments>();
+      for (const s of plan.g24Segments) {
+        const key = horizontal ? s.y1Mm : s.x1Mm;
+        const arr = segsByLine.get(key) ?? [];
+        arr.push(s);
+        segsByLine.set(key, arr);
+      }
+      for (const [key, segs] of segsByLine.entries()) {
+        segs.sort((u, v) => (horizontal ? u.x1Mm - v.x1Mm : u.y1Mm - v.y1Mm));
+        const lIdx = lineRank.get(key) ?? 0;
+        const lineU = staggerItemProgress(g24Prog, lIdx, nLines, 0.55);
+        const railLineU = clamp((lineU - 0.16) / 0.84, 0, 1);
+        if (railLineU <= 0.01) continue;
+        for (let si = 0; si < segs.length; si++) {
+          const su = easeOutCubic(staggerItemProgress(railLineU, si, segs.length, 0.35));
+          if (su <= 0.01) continue;
+          const s = segs[si];
+          const axis: "x" | "z" = horizontal ? "x" : "z";
+          const pos = (horizontal ? s.y1Mm : s.x1Mm) / 1000;
+          const a0 = (horizontal ? s.x1Mm : s.y1Mm) / 1000;
+          const a1 = (horizontal ? s.x2Mm : s.y2Mm) / 1000;
+          pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su);
+        }
+      }
+    }
+
+    // Этап 3: Направляющие 1,2 м (только для ячейки 100×100, при наличии)
+    if (plan.is100 && plan.g12Segments.length > 0 && g12Prog > 0) {
+      const segs = [...plan.g12Segments].sort((u, v) =>
+        horizontal ? u.x1Mm - v.x1Mm || u.y1Mm - v.y1Mm : u.y1Mm - v.y1Mm || u.x1Mm - v.x1Mm,
+      );
+      for (let i = 0; i < segs.length; i++) {
+        const su = easeOutCubic(staggerItemProgress(g12Prog, i, segs.length, 0.68));
+        if (su <= 0.01) continue;
+        const s = segs[i];
+        const axis: "x" | "z" = horizontal ? "z" : "x";
+        const pos = (horizontal ? s.x1Mm : s.y1Mm) / 1000;
+        const a0 = (horizontal ? s.y1Mm : s.x1Mm) / 1000;
+        const a1 = (horizontal ? s.y2Mm : s.x2Mm) / 1000;
+        const dy = -(1 - su) * 0.12;
+        pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, ceilBotY + dy, ceilTopY + dy);
+      }
+    }
+
+    // Этап 4: Направляющие 0,6 м
+    if (plan.g06Segments.length > 0 && g06Prog > 0) {
+      const segs = [...plan.g06Segments].sort((u, v) =>
+        u.x1Mm - v.x1Mm || u.y1Mm - v.y1Mm,
+      );
+      for (let i = 0; i < segs.length; i++) {
+        const su = easeOutCubic(staggerItemProgress(g06Prog, i, segs.length, 0.72));
+        if (su <= 0.01) continue;
+        const s = segs[i];
+        const isVert = Math.abs(s.x2Mm - s.x1Mm) < Math.abs(s.y2Mm - s.y1Mm);
+        const axis: "x" | "z" = isVert ? "z" : "x";
+        const pos = (isVert ? s.x1Mm : s.y1Mm) / 1000;
+        const a0 = (isVert ? s.y1Mm : s.x1Mm) / 1000;
+        const a1 = (isVert ? s.y2Mm : s.x2Mm) / 1000;
+        const dy = -(1 - su) * 0.12;
+        pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, ceilBotY + dy, ceilTopY + dy);
+      }
+    }
+
+    // 4 угловых подвеса для каждого светильника (появляются на этапе 5 при установке светильника)
+    if (lightsProg > 0 && lightRectsM.length > 0) {
+      const lightHangStride = Math.max(1, Math.ceil((lightRectsM.length * 4) / 160));
+      let lhIdx = 0;
+      for (let idx = 0; idx < lightRectsM.length; idx++) {
+        const lr = lightRectsM[idx];
+        const u = visibleLightProgress[idx];
+        if (u <= 0.01) continue;
+        const dropU = easeOutCubic(clamp(u / 0.42, 0, 1));
+        const offs: RoomPoint[] = [
+          { x: lr.x1 + 0.045, y: lr.z1 + 0.045 },
+          { x: lr.x2 - 0.045, y: lr.z1 + 0.045 },
+          { x: lr.x2 - 0.045, y: lr.z2 - 0.045 },
+          { x: lr.x1 + 0.045, y: lr.z2 - 0.045 },
+        ];
+        for (const pt of offs) {
+          if (lhIdx++ % lightHangStride !== 0) continue;
+          if (vis2D && !pointInPolygon(pt.x, pt.y, clipPoly)) continue;
+          hangers.push({ ...pt, yBot: slabY - (slabY - ceilTopY) * dropU });
+        }
+      }
+    }
+
+    // Этап 5: Блоки 600×600 (после установки несущих и светильников)
+    if (modulesProg > 0) {
+      const lightKeySet = new Set(lightRectsM.map((lr) => lr.key));
+      if (!plan.renderSimplified && plan.colSpansMm.length > 0 && plan.rowSpansMm.length > 0) {
+        const nCols = plan.colSpansMm.length;
+        const nRows = plan.rowSpansMm.length;
+        const activeModules: { col: number; row: number }[] = [];
+        for (let r = 0; r < nRows; r++) {
+          const zMid = (plan.rowBreaksMm[r] + plan.rowBreaksMm[r + 1]) * 0.0005;
+          for (let c = 0; c < nCols; c++) {
+            const key = `${c}:${r}`;
+            if (lightKeySet.has(key)) continue;
+            if (isCustom) {
+              const x0 = plan.colBreaksMm[c] / 1000;
+              const x1 = plan.colBreaksMm[c + 1] / 1000;
+              const z0 = plan.rowBreaksMm[r] / 1000;
+              const z1 = plan.rowBreaksMm[r + 1] / 1000;
+              const xMid = (x0 + x1) * 0.5;
+              const inside =
+                pointInPolygon(xMid, zMid, poly) ||
+                pointInPolygon(x0 + 0.05, z0 + 0.05, poly) ||
+                pointInPolygon(x1 - 0.05, z0 + 0.05, poly) ||
+                pointInPolygon(x1 - 0.05, z1 - 0.05, poly) ||
+                pointInPolygon(x0 + 0.05, z1 - 0.05, poly);
+              if (!inside) continue;
+            }
+            activeModules.push({ col: c, row: r });
+          }
+        }
+
+        const modProgressMap = new Map<string, number>();
+        const settledX = new Map<number, [number, number][]>();
+        const settledZ = new Map<number, [number, number][]>();
+
+        // Внутренние рёбра каждого модуля (без границ 600×600 — они рисуются отдельно).
+        // Прореживаются по тому же шагу, что и статичная сцена, чтобы блоки 600×600
+        // всегда имели рёбра в обоих направлениях.
+        const xInnerLines = ribXs.filter((xMm) => !modSetX.has(xMm) && keepX(xMm));
+        const zInnerLines = ribZs.filter((zMm) => !modSetZ.has(zMm) && keepZ(zMm));
+
+        const overlap = activeModules.length > 40 ? 0.82 : 0.65;
+        for (let mIdx = 0; mIdx < activeModules.length; mIdx++) {
+          const { col, row } = activeModules[mIdx];
+          const u = staggerItemProgress(modulesProg, mIdx, activeModules.length, overlap);
+          if (u <= 0.01) continue;
+          modProgressMap.set(`${col}:${row}`, u);
+
+          const x0 = plan.colBreaksMm[col] / 1000;
+          const x1 = plan.colBreaksMm[col + 1] / 1000;
+          const z0 = plan.rowBreaksMm[row] / 1000;
+          const z1 = plan.rowBreaksMm[row + 1] / 1000;
+
+          if (u >= 0.999) {
+            // Установленные кассеты объединяем в длинные рейки по каждой линии (для 60 fps)
+            for (const xMm of xInnerLines) {
+              if (xMm > plan.colBreaksMm[col] && xMm < plan.colBreaksMm[col + 1]) {
+                const arr = settledX.get(xMm) ?? [];
+                arr.push([z0, z1]);
+                settledX.set(xMm, arr);
+              }
+            }
+            for (const zMm of zInnerLines) {
+              if (zMm > plan.rowBreaksMm[row] && zMm < plan.rowBreaksMm[row + 1]) {
+                const arr = settledZ.get(zMm) ?? [];
+                arr.push([x0, x1]);
+                settledZ.set(zMm, arr);
+              }
+            }
+          } else {
+            // Поднимающийся блок 600×600: едет снизу вверх целиком как ажурная кассета
+            const dy = -(1 - easeOutCubic(u)) * 0.24;
+            const yb = ceilBotY + dy;
+            const yt = ceilTopY + dy;
+            const inset = 0.008;
+            if (x1 - x0 > inset * 2.5 && z1 - z0 > inset * 2.5) {
+              pushClippedBar("z", x0 + inset, z0 + inset, z1 - inset, yb, yt);
+              pushClippedBar("z", x1 - inset, z0 + inset, z1 - inset, yb, yt);
+              pushClippedBar("x", z0 + inset, x0 + inset, x1 - inset, yb, yt);
+              pushClippedBar("x", z1 - inset, x0 + inset, x1 - inset, yb, yt);
+            }
+            for (const xMm of xInnerLines) {
+              if (xMm > plan.colBreaksMm[col] && xMm < plan.colBreaksMm[col + 1]) {
+                pushClippedBar("z", xMm / 1000, z0, z1, yb, yt);
+              }
+            }
+            for (const zMm of zInnerLines) {
+              if (zMm > plan.rowBreaksMm[row] && zMm < plan.rowBreaksMm[row + 1]) {
+                pushClippedBar("x", zMm / 1000, x0, x1, yb, yt);
+              }
+            }
+          }
+        }
+
+        for (const [xMm, raw] of settledX.entries()) {
+          const x = xMm / 1000;
+          for (const [z0, z1] of mergeIntervals(raw)) pushClippedBar("z", x, z0, z1);
+        }
+        for (const [zMm, raw] of settledZ.entries()) {
+          const z = zMm / 1000;
+          for (const [x0, x1] of mergeIntervals(raw)) pushClippedBar("x", z, x0, x1);
+        }
+
+        // Пограничные линии модулей (если на них не стояла несущая 2,4 / 1,2 / 0,6 — например при шаге)
+        // или в момент завершения этапа
+        if (modulesProg >= 0.999) {
+          for (const xMm of ribXs) {
+            if (!modSetX.has(xMm)) continue;
+            const x = xMm / 1000;
+            let intervals = needClip ? clipAxisLine("z", x) : ([[0, W]] as [number, number][]);
+            if (lightRectsM.length > 0 && intervals.length > 0) {
+              const cuts: [number, number][] = [];
+              for (const lr of lightRectsM) {
+                if (x > lr.x1 + 0.008 && x < lr.x2 - 0.008) cuts.push([lr.z1 + halfBarW, lr.z2 - halfBarW]);
+              }
+              intervals = subtractIntervals(intervals, cuts);
+            }
+            for (const [z1, z2] of intervals) {
+              if (z2 - z1 > 0.005) bars.push({ axis: "z", pos: x, start: z1, end: z2 });
+            }
+          }
+          for (const zMm of ribZs) {
+            if (!modSetZ.has(zMm)) continue;
+            const z = zMm / 1000;
+            let intervals = needClip ? clipAxisLine("x", z) : ([[0, L]] as [number, number][]);
+            if (lightRectsM.length > 0 && intervals.length > 0) {
+              const cuts: [number, number][] = [];
+              for (const lr of lightRectsM) {
+                if (z > lr.z1 + 0.008 && z < lr.z2 - 0.008) cuts.push([lr.x1 + halfBarW, lr.x2 - halfBarW]);
+              }
+              intervals = subtractIntervals(intervals, cuts);
+            }
+            for (const [x1, x2] of intervals) {
+              if (x2 - x1 > 0.005) bars.push({ axis: "x", pos: z, start: x1, end: x2 });
+            }
+          }
+        }
+      } else {
+        // Fallback для сверхбольших залов (> 80 модулей)
+        const u = easeOutCubic(modulesProg);
+        for (const xMm of ribXs) {
+          if (!keepX(xMm)) continue;
+          const x = xMm / 1000;
+          pushClippedBar("z", x, 0, W * u);
+        }
+        for (const zMm of ribZs) {
+          if (!keepZ(zMm)) continue;
+          const z = zMm / 1000;
+          pushClippedBar("x", z, 0, L * u);
+        }
+      }
+    }
+  }
+
+  // 7. Хелперы добавления отсечённых примитивов в общий список painter's order
+  const items: ScenePrimitive[] = [];
+  const polys: Extract<ScenePrimitive, { kind: "poly" }>[] = [];
+  const lines: Extract<ScenePrimitive, { kind: "line" }>[] = [];
+
+  const emitPoly = (
+    pts: V3[],
+    fill: string,
+    opts?: {
+      stroke?: string;
+      strokeWidth?: number;
+      tag?: Extract<ScenePrimitive, { kind: "poly" }>["tag"];
+    },
+  ) => {
+    const clipped = clipPolyNear(pts.map((q) => toCam(q, cam)));
+    if (clipped.length < 3) return;
+    const item: Extract<ScenePrimitive, { kind: "poly" }> = {
+      kind: "poly",
+      cam: clipped,
+      fill,
+      stroke: opts?.stroke ?? fill,
+      strokeWidth: opts?.strokeWidth ?? 0.65,
+      tag: opts?.tag,
+    };
+    items.push(item);
+    polys.push(item);
+  };
+
+  const emitLine = (
+    a: V3,
+    b: V3,
+    color: string,
+    wM: number,
+    opts?: {
+      minPx?: number;
+      maxPx?: number;
+      tag?: Extract<ScenePrimitive, { kind: "line" }>["tag"];
+    },
+  ) => {
+    const seg = clipSegNear(toCam(a, cam), toCam(b, cam));
+    if (!seg) return;
+    const avgZ = Math.max(NEAR, (seg[0][2] + seg[1][2]) / 2);
+    const width = clamp((wM * K) / avgZ, opts?.minPx ?? 0.45, opts?.maxPx ?? 6);
+    const item: Extract<ScenePrimitive, { kind: "line" }> = {
+      kind: "line",
+      a: seg[0],
+      b: seg[1],
+      color,
+      width,
+      tag: opts?.tag,
+    };
+    items.push(item);
+    lines.push(item);
+  };
+
+  /** Отрисовывает одну непрозрачную стену целиком (запотолочная часть + стена + уголок + её собственные рёбра). */
+  const emitOpaqueWall = (w: VisibleWallSpan) => {
+    const { a, b, nx, ny: nz } = w;
+    const fill = shadeWallHex(wallHex, nx, nz);
+    const edge = wallEdgeHex(fill);
+    const plenumEdge = scaleHex(pal.plenumWall, 0.78);
+
+    // Запотолочная стена (полностью непрозрачная)
+    emitPoly(
+      [
+        [a.x, ceilTopY, a.y],
+        [b.x, ceilTopY, b.y],
+        [b.x, slabY, b.y],
+        [a.x, slabY, a.y],
+      ],
+      pal.plenumWall,
+      { stroke: pal.plenumWall, strokeWidth: 0.9, tag: "plenum" },
+    );
+
+    // Основная стена помещения (полностью непрозрачная, перекрывает всё позади без щелей)
+    emitPoly(
+      [
+        [a.x, 0, a.y],
+        [b.x, 0, b.y],
+        [b.x, ceilTopY, b.y],
+        [a.x, ceilTopY, a.y],
+      ],
+      fill,
+      { stroke: fill, strokeWidth: 0.9, tag: "wall" },
+    );
+
+    // Пристенный угол PL19×24 (в цвет выбранного Грильято; в анимации монтируется по периметру на 1-м этапе)
+    let angleA: RoomPoint | null = a;
+    let angleB: RoomPoint | null = b;
+    if (angleProgress < 0.9999 && totalPerimM > 0) {
+      const [pStart, pEnd] = wallPerimRanges[w.wallIdx] ?? [0, 0];
+      const pLen = Math.max(1e-5, pEnd - pStart);
+      const curP = angleProgress * totalPerimM;
+      const wallFrac = clamp((curP - pStart) / pLen, 0, 1);
+      const uA = w.uA ?? 0;
+      const uB = w.uB ?? 1;
+      const uMin = Math.min(uA, uB);
+      const uMax = Math.max(uA, uB);
+      const lo = uMin;
+      const hi = Math.min(uMax, wallFrac);
+      if (hi - lo <= 1e-4) {
+        angleA = null;
+        angleB = null;
+      } else if (hi < uMax - 1e-4) {
+        const span = Math.max(1e-5, uMax - uMin);
+        const t = (hi - uMin) / span;
+        angleB = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      }
+    }
+    if (angleA && angleB) {
+      emitPoly(
+        [
+          [angleA.x, ceilBotY - ANGLE_HEIGHT_M, angleA.y],
+          [angleB.x, ceilBotY - ANGLE_HEIGHT_M, angleB.y],
+          [angleB.x, ceilTopY, angleB.y],
+          [angleA.x, ceilTopY, angleA.y],
+        ],
+        pal.angle,
+        { stroke: pal.angle, strokeWidth: 0.5, tag: "angle" },
+      );
+    }
+
+    // Собственные рёбра ТОЛЬКО этой стены (рисуются внутри неё, поэтому перекрываются любой ближней стеной)
+    if (w.cornerA) {
+      emitLine([a.x, 0, a.y], [a.x, ceilBotY - ANGLE_HEIGHT_M, a.y], edge, 0.008, {
+        minPx: 0.65,
+        maxPx: 1.5,
+        tag: "wallEdge",
+      });
+      if (viewMode === "outside") {
+        emitLine([a.x, ceilTopY, a.y], [a.x, slabY, a.y], plenumEdge, 0.009, {
+          minPx: 0.65,
+          maxPx: 1.5,
+          tag: "wallEdge",
+        });
+      }
+    }
+    if (w.cornerB) {
+      emitLine([b.x, 0, b.y], [b.x, ceilBotY - ANGLE_HEIGHT_M, b.y], edge, 0.008, {
+        minPx: 0.65,
+        maxPx: 1.5,
+        tag: "wallEdge",
+      });
+      if (viewMode === "outside") {
+        emitLine([b.x, ceilTopY, b.y], [b.x, slabY, b.y], plenumEdge, 0.009, {
+          minPx: 0.65,
+          maxPx: 1.5,
+          tag: "wallEdge",
+        });
+      }
+    }
+    emitLine([a.x, 0.006, a.y], [b.x, 0.006, b.y], edge, 0.009, {
+      minPx: 0.7,
+      maxPx: 1.6,
+      tag: "wallEdge",
+    });
+    if (viewMode === "outside") {
+      emitLine([a.x, slabY, a.y], [b.x, slabY, b.y], plenumEdge, 0.012, {
+        minPx: 0.85,
+        maxPx: 2.0,
+        tag: "wallEdge",
+      });
+    }
+  };
+
+  /** Отрисовывает одну неперекрытую область (выпуклую комнату, видимость внутри или лист BSP снаружи). */
+  const emitLeaf = (reg: RegionData) => {
+    // 1. Основание-подложка в режиме «Снаружи»
+    if (viewMode === "outside") {
+      for (const fp of reg.floorPolys) {
+        emitPoly(
+          fp.map((p): V3 => [p.x, -0.04, p.y]),
+          "#c5c0b6",
+          { stroke: "#c5c0b6", strokeWidth: 0.6, tag: "shadow" },
+        );
+      }
+    }
+
+    // 2. Непрозрачные задние стены области (строго от дальних к ближним, атомарно со своими рёбрами)
+    const sortedWalls = sortWallsBackToFront(reg.walls, cam2);
+    for (const w of sortedWalls) emitOpaqueWall(w);
+
+    // 3. Пол + фактура и швы покрытия (ламинат / керамогранит / бетон)
+    for (const fp of reg.floorPolys) {
+      emitPoly(
+        fp.map((p): V3 => [p.x, 0, p.y]),
+        floorHex,
+        { stroke: floorHex, strokeWidth: 0.8, tag: "floor" },
+      );
+    }
+    for (const patch of reg.floorPatches) {
+      emitPoly(
+        patch.pts.map((p): V3 => [p.x, 0.001, p.y]),
+        patch.fill,
+        { stroke: patch.fill, strokeWidth: 0.35, tag: "floor" },
+      );
+    }
+    for (const s of reg.floorSeams) {
+      emitLine([s.a.x, 0.002, s.a.y], [s.b.x, 0.002, s.b.y], s.color, s.wM, {
+        minPx: s.minPx,
+        maxPx: s.maxPx,
+        tag: "floorSeam",
+      });
+    }
+
+    // 4. Плита перекрытия (видна сквозь открытые ячейки Грильято)
+    for (const fp of reg.floorPolys) {
+      emitPoly(
+        fp.map((p): V3 => [p.x, slabY, p.y]),
+        pal.slab,
+        { stroke: pal.slab, strokeWidth: 0.8, tag: "slab" },
+      );
+    }
+
+    // 5. Евро-подвесы (от верха блока Грильято H или текущей точки спуска до плиты перекрытия slabY)
+    for (const h of reg.hangers) {
+      emitLine([h.x, h.yBot ?? ceilTopY, h.y], [h.x, slabY, h.y], HANGER_COLOR, 0.008, {
+        minPx: 0.6,
+        maxPx: 2.1,
+        tag: "hanger",
+      });
+    }
+
+    // 6. Боковые грани (высота 40 мм) и нижние полки (ширина 10 мм) всех реек и направляющих.
+    // При анимации элементы с разными высотами (установленный каркас на H и поднимающиеся снизу блоки)
+    // сортируются от более высоких/дальних к более низким/ближним, чтобы блоки не просвечивали.
+    const sideDraws: { yBot: number; dist: number; pts: V3[]; fill: string }[] = [];
+    const bottomDraws: { yBot: number; dist: number; pts: V3[]; line: { a: V3; b: V3 }; frame: boolean }[] = [];
+    for (const bar of reg.bars) {
+      const yb = bar.yBot ?? ceilBotY;
+      const yt = bar.yTop ?? ceilTopY;
+      if (bar.axis === "z") {
+        const midZ = (bar.start + bar.end) * 0.5;
+        const dx = camPos[0] - bar.pos;
+        if (Math.abs(dx) > halfBarW) {
+          const xSide = dx < 0 ? bar.pos - halfBarW : bar.pos + halfBarW;
+          const d = Math.hypot(camPos[0] - xSide, camPos[2] - midZ);
+          sideDraws.push({
+            yBot: yb,
+            dist: d,
+            pts: [
+              [xSide, yb, bar.start],
+              [xSide, yb, bar.end],
+              [xSide, yt, bar.end],
+              [xSide, yt, bar.start],
+            ],
+            fill: pal.sideX,
+          });
+        }
+        const x1 = bar.pos - halfBarW;
+        const x2 = bar.pos + halfBarW;
+        bottomDraws.push({
+          yBot: yb,
+          dist: Math.hypot(camPos[0] - bar.pos, camPos[2] - midZ),
+          pts: [
+            [x1, yb, bar.start],
+            [x2, yb, bar.start],
+            [x2, yb, bar.end],
+            [x1, yb, bar.end],
+          ],
+          line: { a: [bar.pos, yb, bar.start], b: [bar.pos, yb, bar.end] },
+          frame: modSetX.has(Math.round(bar.pos * 1000)),
+        });
+      } else {
+        const midX = (bar.start + bar.end) * 0.5;
+        const dz = camPos[2] - bar.pos;
+        if (Math.abs(dz) > halfBarW) {
+          const zSide = dz < 0 ? bar.pos - halfBarW : bar.pos + halfBarW;
+          const d = Math.hypot(camPos[0] - midX, camPos[2] - zSide);
+          sideDraws.push({
+            yBot: yb,
+            dist: d,
+            pts: [
+              [bar.start, yb, zSide],
+              [bar.end, yb, zSide],
+              [bar.end, yt, zSide],
+              [bar.start, yt, zSide],
+            ],
+            fill: pal.sideZ,
+          });
+        }
+        const z1 = bar.pos - halfBarW;
+        const z2 = bar.pos + halfBarW;
+        bottomDraws.push({
+          yBot: yb,
+          dist: Math.hypot(camPos[0] - midX, camPos[2] - bar.pos),
+          pts: [
+            [bar.start, yb, z1],
+            [bar.end, yb, z1],
+            [bar.end, yb, z2],
+            [bar.start, yb, z2],
+          ],
+          line: { a: [bar.start, yb, bar.pos], b: [bar.end, yb, bar.pos] },
+          frame: modSetZ.has(Math.round(bar.pos * 1000)),
+        });
+      }
+    }
+
+    // Сначала боковые грани 40 мм (от высоких/дальних к низким/ближним)
+    sideDraws.sort((u, v) => (Math.abs(v.yBot - u.yBot) > 0.002 ? v.yBot - u.yBot : v.dist - u.dist));
+    for (const sd of sideDraws) {
+      emitPoly(sd.pts, sd.fill, { stroke: sd.fill, strokeWidth: 0.35, tag: "barSide" });
+    }
+
+    // 7. Светильники 600×600 (установленные рисуются до нижних полок; поднимающиеся — по своей высоте)
+    const settledLights = reg.lights.filter((lt) => Math.abs((lt.y ?? ceilBotY) - ceilBotY) <= 0.002);
+    const movingLights = reg.lights.filter((lt) => Math.abs((lt.y ?? ceilBotY) - ceilBotY) > 0.002);
+
+    for (const lt of settledLights) {
+      const ly = lt.y ?? ceilBotY;
+      emitPoly(
+        lt.pts.map((p): V3 => [p.x, ly + 0.002, p.y]),
+        "#e9edf2",
+        { stroke: pal.bottom, strokeWidth: 0.8, tag: "light" },
+      );
+      emitPoly(
+        lt.innerPts.map((p): V3 => [p.x, ly + 0.001, p.y]),
+        "#fffef7",
+        { stroke: "#f3e6a8", strokeWidth: 0.7, tag: "light" },
+      );
+    }
+
+    // 8. Нижние грани всех реек и направляющих шириной ровно 10 мм
+    bottomDraws.sort((u, v) => (Math.abs(v.yBot - u.yBot) > 0.002 ? v.yBot - u.yBot : v.dist - u.dist));
+    for (const bd of bottomDraws) {
+      emitPoly(bd.pts, pal.bottom, { stroke: pal.bottom, strokeWidth: 0.42, tag: "barBottom" });
+    }
+    /* Нижние полки реек шириной 10 мм при ячейке 50×50 на дальнем плане проецируются
+       тоньше одного пикселя и пропадают в растре. Дорисовываем осевую линию каждой рейки
+       с минимальной экранной толщиной ~0,9 px, чтобы в решётке всегда были видны
+       рёбра ОБОИХ направлений, а не только границы модулей 600×600. */
+    for (const bd of bottomDraws) {
+      emitLine(bd.line.a, bd.line.b, pal.bottom, GRILYATO_BAR_WIDTH_M, {
+        /* Рамки модулей 600×600 чуть толще внутренних рёбер: при ячейке 50×50
+           (10 мм профиль) решётка на дальнем плане не «слипается» в одну сторону. */
+        minPx: bd.frame ? 1.55 : 1.1,
+        maxPx: 6,
+        tag: "barBottom",
+      });
+    }
+
+    // Поднимающиеся в данный момент светильники (ниже плоскости потолка)
+    for (const lt of movingLights) {
+      const ly = lt.y ?? ceilBotY;
+      emitPoly(
+        lt.pts.map((p): V3 => [p.x, ly + 0.002, p.y]),
+        "#e9edf2",
+        { stroke: pal.bottom, strokeWidth: 0.8, tag: "light" },
+      );
+      emitPoly(
+        lt.innerPts.map((p): V3 => [p.x, ly + 0.001, p.y]),
+        "#fffef7",
+        { stroke: "#f3e6a8", strokeWidth: 0.7, tag: "light" },
+      );
+    }
+
+    // 9. Открытый наружный торец блока Грильято (высота ровно 40 мм) на месте скрытых стен в режиме «Снаружи»
+    for (const [ra, rb] of reg.openRimWalls) {
+      const dx = rb.x - ra.x;
+      const dz = rb.y - ra.y;
+      const rimFill = Math.abs(dx) >= Math.abs(dz) ? pal.sideZ : pal.sideX;
+      emitPoly(
+        [
+          [ra.x, ceilBotY, ra.y],
+          [rb.x, ceilBotY, rb.y],
+          [rb.x, ceilTopY, rb.y],
+          [ra.x, ceilTopY, ra.y],
+        ],
+        rimFill,
+        { stroke: pal.bottom, strokeWidth: 0.55, tag: "barSide" },
+      );
+    }
+  };
+
+  /** Рекурсивный рендер 2D BSP: гарантирует 100% перекрытие дальних стен и их контуров в вогнутых комнатах снаружи. */
+  const emitRegion = (reg: RegionData, depth: number) => {
+    if (viewMode === "outside" && depth < 12 && reg.walls.length > 1) {
+      const split = findSplittingWall(reg, cam2);
+      if (split) {
+        const { back, onPlane, front } = splitRegionByWall(reg, split.wall.a, split.away);
+        if (back.floorPolys.length > 0 || back.walls.length > 0) emitRegion(back, depth + 1);
+        for (const w of sortWallsBackToFront(onPlane, cam2)) emitOpaqueWall(w);
+        if (front.floorPolys.length > 0 || front.walls.length > 0) emitRegion(front, depth + 1);
+        return;
+      }
+    }
+    emitLeaf(reg);
+  };
+
+  emitRegion(
+    {
+      floorPolys: floorTris,
+      floorPatches,
+      floorSeams,
+      walls: visibleWalls,
+      openRimWalls,
+      hangers,
+      bars,
+      lights: lights2D,
+    },
+    0,
+  );
+
+  return {
+    items,
+    polys,
+    lines,
+    K,
+    cx: VIEW_W / 2,
+    cy: VIEW_H / 2,
+    camPos,
+    camHeightM: camY,
+    plenumM,
+    viewMode,
+    hiddenWallCount,
+    barWidthM: GRILYATO_BAR_WIDTH_M,
+    barHeightM: GRILYATO_BAR_HEIGHT_M,
+    wallHex,
+    floorHex,
+    floorType,
+    lightCount: lightRectsM.length,
+  };
+}
+
+/* БЛОК: Отрисовка SVG-сцены (SceneCanvas) — общая для предпросмотра и полноэкранного окна */
+function SceneCanvas({
+  scene,
+  ariaLabel,
+  onPointerDown,
+  onPointerMove,
+  onEndDrag,
+  onDoubleClick,
+  onWheelZoom,
+  className,
+}: {
+  scene: Scene;
+  ariaLabel: string;
+  onPointerDown: (e: ReactPointerEvent<SVGSVGElement>) => void;
+  onPointerMove: (e: ReactPointerEvent<SVGSVGElement>) => void;
+  onEndDrag: () => void;
+  onDoubleClick: () => void;
+  /** Колесо мыши над 3D-просмотром масштабирует камеру (с ограничениями). */
+  onWheelZoom?: (deltaY: number) => void;
+  className?: string;
+}) {
+  const sx = (p: V3) => scene.cx + (scene.K * p[0]) / p[2];
+  const sy = (p: V3) => scene.cy - (scene.K * p[1]) / p[2];
+  const pt = (p: V3) => `${sx(p).toFixed(1)} ${sy(p).toFixed(1)}`;
+  const isOutside = scene.viewMode === "outside";
+
+  return (
+    <svg
+      viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+      className={cn("block w-full cursor-grab touch-none select-none active:cursor-grabbing", className)}
+      role="img"
+      aria-label={ariaLabel}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onEndDrag}
+      onPointerCancel={onEndDrag}
+      onDoubleClick={onDoubleClick}
+      onWheel={
+        onWheelZoom
+          ? (e) => {
+              e.preventDefault();
+              onWheelZoom(e.deltaY);
+            }
+          : undefined
+      }
+    >
+      <defs>
+        <linearGradient id="g3d-bg-in" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f8f8f6" />
+          <stop offset="100%" stopColor="#e8eae9" />
+        </linearGradient>
+        <linearGradient id="g3d-bg-out" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#eef2f4" />
+          <stop offset="52%" stopColor="#f8f8f6" />
+          <stop offset="100%" stopColor="#e5e3dc" />
+        </linearGradient>
+      </defs>
+
+      <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={isOutside ? "url(#g3d-bg-out)" : "url(#g3d-bg-in)"} />
+
+      {scene.items.map((item, i) =>
+        item.kind === "poly" ? (
+          <polygon
+            key={`p-${i}`}
+            points={item.cam.map(pt).join(" ")}
+            fill={item.fill}
+            stroke={item.stroke ?? item.fill}
+            strokeWidth={item.strokeWidth ?? 0.65}
+            strokeLinejoin="round"
+          />
+        ) : (
+          <line
+            key={`l-${i}`}
+            x1={sx(item.a).toFixed(1)}
+            y1={sy(item.a).toFixed(1)}
+            x2={sx(item.b).toFixed(1)}
+            y2={sy(item.b).toFixed(1)}
+            stroke={item.color}
+            strokeWidth={item.width.toFixed(2)}
+            strokeLinecap="butt"
+          />
+        ),
+      )}
+    </svg>
+  );
+}
+
+/* БЛОК: Карточка «3D-осмотр помещения» (Grilyato3DPreview) */
+export default function Grilyato3DPreview({
+  input,
+  plan,
+  viewMode: controlledViewMode,
+  onChangeViewMode,
+  wallColorId = DEFAULT_GRILYATO_WALL_COLOR,
+  floorType = DEFAULT_GRILYATO_FLOOR_TYPE,
+  floorColorId = DEFAULT_GRILYATO_FLOOR_COLOR,
+  compact = false,
+}: {
+  input: CalcInput;
+  plan: GrilyatoPlanLayout;
+  viewMode?: Grilyato3DViewMode;
+  onChangeViewMode?: (mode: Grilyato3DViewMode) => void;
+  wallColorId?: string;
+  floorType?: GrilyatoFloorType;
+  floorColorId?: string;
+  compact?: boolean;
+}) {
+  const [internalViewMode, setInternalViewMode] = useState<Grilyato3DViewMode>("corner");
+  const viewMode = controlledViewMode ?? internalViewMode;
+  const setViewMode = (next: Grilyato3DViewMode) => {
+    setInternalViewMode(next);
+    onChangeViewMode?.(next);
+    setYaw(0);
+    setPitch(0);
+  };
+
+  const [yaw, setYaw] = useState(0);
+  const [pitch, setPitch] = useState(0);
+  const [zoomed, setZoomed] = useState(false);
+  const [zoom, setZoom] = useState<Grilyato3DZoom>(() => loadGrilyato3DZoom());
+  const [buildActive, setBuildActive] = useState(false);
+  const [buildPlaying, setBuildPlaying] = useState(false);
+  const [buildElapsedMs, setBuildElapsedMs] = useState(0);
+  const [wheelZoom, setWheelZoom] = useState(1);
+  const [orbitSpin, setOrbitSpin] = useState(false);
+
+  /* В обычном (не полноэкранном) 3D-виде доступна только камера «Снаружи». */
+  useEffect(() => {
+    if (zoomed || viewMode === "outside") return;
+    setInternalViewMode("outside");
+    onChangeViewMode?.("outside");
+  }, [zoomed, viewMode, onChangeViewMode]);
+  const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
+  const yawRef = useRef(0);
+  yawRef.current = yaw;
+
+  // Автоматическое вращение помещения по часовой стрелке в режиме «Снаружи» (полный экран)
+  useEffect(() => {
+    if (!zoomed || viewMode !== "outside" || !orbitSpin) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(80, Math.max(0, now - last));
+      last = now;
+      // По часовой стрелке — yaw убывает (в «Снаружи» увеличение yaw вращает против часовой)
+      setYaw(yawRef.current - (dt / 1000) * 42);
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [zoomed, viewMode, orbitSpin]);
+
+  const handleWheelZoom = (deltaY: number) => {
+    // Колесо вверх — приблизить, вниз — отдалить; ограничено в buildScene (0.45x..1.9x)
+    setWheelZoom((prev) => clamp(prev * (deltaY < 0 ? 1.11 : 1 / 1.11), GRILYATO_3D_WHEEL_ZOOM_MIN, GRILYATO_3D_WHEEL_ZOOM_MAX));
+  };
+
+  const timeline = useMemo(() => getBuildAnimationTimeline(plan), [plan]);
+  const totalAnimMs = useMemo(
+    () => timeline.reduce((acc, s) => acc + s.durationMs, 0),
+    [timeline],
+  );
+
+  const buildAnim = useMemo(
+    () => (zoomed && buildActive ? computeBuildAnimState(plan, buildElapsedMs) : null),
+    [zoomed, buildActive, plan, buildElapsedMs],
+  );
+
+  useEffect(() => {
+    saveGrilyato3DZoom(zoom);
+  }, [zoom]);
+
+  useEffect(() => {
+    if (!zoomed) {
+      setBuildActive(false);
+      setBuildPlaying(false);
+      setBuildElapsedMs(0);
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setZoomed(false);
+    };
+    document.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [zoomed]);
+
+  useEffect(() => {
+    if (!zoomed || !buildActive || !buildPlaying) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(80, Math.max(0, now - last));
+      last = now;
+      let finished = false;
+      setBuildElapsedMs((prev) => {
+        const next = prev + dt;
+        if (next >= totalAnimMs) {
+          finished = true;
+          return totalAnimMs;
+        }
+        return next;
+      });
+      if (finished) {
+        setBuildPlaying(false);
+        return;
+      }
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [zoomed, buildActive, buildPlaying, totalAnimMs]);
+
+  const startAutoBuild = () => {
+    setBuildElapsedMs(0);
+    setBuildActive(true);
+    setBuildPlaying(true);
+  };
+
+  const resetBuildAnim = () => {
+    setBuildPlaying(false);
+    setBuildActive(false);
+    setBuildElapsedMs(0);
+  };
+
+  const styleOpts = useMemo(
+    () => ({ wallColorId, floorType, floorColorId, wheelZoom }),
+    [wallColorId, floorType, floorColorId, wheelZoom],
+  );
+
+  const scene = useMemo(
+    () => buildScene(input, plan, yaw, pitch, viewMode, zoom, styleOpts),
+    [input, plan, yaw, pitch, viewMode, zoom, styleOpts],
+  );
+  const fullScene = useMemo(
+    () =>
+      buildAnim
+        ? buildScene(input, plan, yaw, pitch, viewMode, zoom, styleOpts, buildAnim)
+        : scene,
+    [buildAnim, input, plan, yaw, pitch, viewMode, zoom, styleOpts, scene],
+  );
+  const currentMeta = VIEW_MODES.find((m) => m.id === viewMode) ?? VIEW_MODES[0];
+
+  const onPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = { x: e.clientX, y: e.clientY, yaw, pitch };
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (viewMode === "center") {
+      setYaw(d.yaw + dx * 0.34);
+      setPitch(clamp(d.pitch - dy * 0.0032, -1.05, 1.05));
+    } else if (viewMode === "outside") {
+      // Только вращение влево/вправо — вверх/вниз просмотра нет
+      setYaw(d.yaw - dx * 0.36);
+    } else {
+      setYaw(clamp(d.yaw + dx * 0.3, -68, 68));
+      setPitch(clamp(d.pitch - dy * 0.0028, -0.78, 0.85));
+    }
+  };
+
+  const endDrag = () => {
+    dragRef.current = null;
+  };
+
+  const resetView = () => {
+    setYaw(0);
+    setPitch(0);
+  };
+
+
+
+  const cameraGroup = (
+    <div
+      className="inline-flex rounded-lg border border-line bg-smoke p-0.5"
+      role="group"
+      aria-label="Режим осмотра 3D"
+      data-testid="grilyato-3d-camera-mode"
+    >
+      {VIEW_MODES.map(({ id, label, hint, Icon }) => {
+        const active = viewMode === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={active}
+            title={hint}
+            onClick={() => setViewMode(id)}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-extrabold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+              active
+                ? "bg-graphite text-white shadow-sm"
+                : "text-graphite/65 hover:bg-white hover:text-graphite",
+            )}
+          >
+            <Icon size={12.5} strokeWidth={2.4} className={active ? "text-pro" : "text-graphite/45"} />
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const zoomGroup = (
+    <div
+      className="inline-flex rounded-lg border border-line bg-smoke p-0.5"
+      role="group"
+      aria-label="Масштаб камеры 3D"
+      data-testid="grilyato-3d-zoom"
+    >
+      {(["1x", "0.5x"] as const).map((z) => {
+        const active = zoom === z;
+        return (
+          <button
+            key={z}
+            type="button"
+            aria-pressed={active}
+            title={z === "1x" ? "Обычный угол обзора камеры" : "Сверхширокоугольный обзор, как на смартфоне 0.5x"}
+            onClick={() => setZoom(z)}
+            className={cn(
+              "inline-flex min-w-[44px] items-center justify-center rounded-md px-2.5 py-1 text-[11.5px] font-extrabold tabular transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+              active
+                ? "bg-graphite text-white shadow-sm"
+                : "text-graphite/65 hover:bg-white hover:text-graphite",
+            )}
+          >
+            {z}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const cameraSelector = (
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-white",
+        compact ? "px-3 py-1.5 lg:px-4" : "px-4 py-2 lg:px-5",
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-graphite/50">Камера</span>
+        <div
+          className="inline-flex rounded-lg border border-line bg-smoke p-0.5"
+          role="group"
+          aria-label="Режим осмотра 3D"
+          data-testid="grilyato-3d-camera-mode"
+        >
+          <button
+            type="button"
+            aria-pressed={true}
+            title="Камера сбоку снаружи помещения"
+            className="inline-flex items-center gap-1.5 rounded-md bg-graphite px-2.5 py-1 text-[11.5px] font-extrabold text-white shadow-sm"
+          >
+            <Eye size={12.5} strokeWidth={2.4} className="text-pro" />
+            Снаружи
+          </button>
+        </div>
+      </div>
+      <span className="text-[11px] font-semibold text-graphite/45">
+        остальные режимы — в полноэкранном окне
+      </span>
+    </div>
+  );
+
+  return (
+    <>
+      <div
+        className="overflow-hidden rounded-2xl border border-line bg-white shadow-[0_2px_20px_rgba(20,25,27,0.04)] animate-scheme-in"
+        data-testid="grilyato-3d-card"
+      >
+        {/* Шапка карточки 3D-вида */}
+        <div
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-line",
+            compact ? "px-3 py-2 lg:px-4" : "px-4 py-3 lg:px-5",
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Box size={16} strokeWidth={2.3} className="text-graphite/55" />
+            <span className={cn("font-extrabold text-graphite", compact ? "text-[13px]" : "text-[14.5px]")}>
+              3D · {currentMeta.label.toLowerCase()}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setZoomed(true)}
+              title="Открыть 3D-вид на весь экран"
+              aria-label="Открыть 3D-вид на весь экран"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-white px-2 text-[11.5px] font-bold text-graphite/70 transition-colors hover:border-graphite/45 hover:bg-smoke hover:text-graphite"
+            >
+              <Maximize2 size={12} strokeWidth={2.4} />
+              <span className="hidden sm:inline">На весь экран</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Переключатель камеры и масштаба */}
+        {cameraSelector}
+
+        {/* 3D-чертёж (без нижней информационной полосы под визуализацией) */}
+        <div className="relative bg-[#f4f5f5]">
+          <SceneCanvas
+            scene={scene}
+            ariaLabel={`3D-вид помещения (${currentMeta.label}) с потолком Грильято`}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onEndDrag={endDrag}
+            onDoubleClick={resetView}
+            onWheelZoom={handleWheelZoom}
+            className={compact ? "max-h-[440px]" : "max-h-[540px]"}
+          />
+
+        </div>
+      </div>
+
+      {/* Полноэкранный 3D-просмотр */}
+      {zoomed && (
+        <div
+          className="fixed inset-0 z-[100] flex flex-col bg-graphite/95 p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="3D-вид помещения на весь экран"
+          onClick={() => setZoomed(false)}
+        >
+          <div className="flex items-center justify-between gap-4 text-white">
+            <div className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-pro">
+              3D-осмотр · {currentMeta.label} · {zoom}
+            </div>
+            <button
+              type="button"
+              onClick={() => setZoomed(false)}
+              aria-label="Закрыть"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/15 text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <X size={20} strokeWidth={2.2} />
+            </button>
+          </div>
+
+          <div
+            className="mt-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Панель полноэкранного 3D: Камера, под ней Масштаб, справа — Построение («Автоматически») */}
+            <div
+              className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-line bg-white px-3 py-2 lg:px-4"
+              data-testid="grilyato-3d-fullscreen-bar"
+            >
+              <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="min-w-[62px] text-[11px] font-bold uppercase tracking-wider text-graphite/50">
+                    Камера
+                  </span>
+                  {cameraGroup}
+                </div>
+                {viewMode !== "outside" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="min-w-[62px] text-[11px] font-bold uppercase tracking-wider text-graphite/50">
+                      Масштаб
+                    </span>
+                    {zoomGroup}
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="ml-auto flex flex-wrap items-center gap-2"
+                data-testid="grilyato-3d-build-control"
+              >
+                <span className="text-[11px] font-bold uppercase tracking-wider text-graphite/50">
+                  Построение
+                </span>
+                <div className="inline-flex items-center gap-1 rounded-lg border border-line bg-smoke p-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={buildPlaying}
+                    onClick={startAutoBuild}
+                    data-testid="grilyato-3d-auto-build"
+                    title="Запустить пошаговую анимацию монтажа потолка Грильято"
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+                      buildPlaying
+                        ? "bg-graphite text-white shadow-sm"
+                        : "bg-pro text-graphite hover:bg-pro-soft",
+                    )}
+                  >
+                    <Play
+                      size={11.5}
+                      strokeWidth={2.6}
+                      className={buildPlaying ? "fill-pro text-pro" : "fill-graphite text-graphite"}
+                    />
+                    Автоматически
+                  </button>
+                  {buildActive && (
+                    <button
+                      type="button"
+                      onClick={resetBuildAnim}
+                      title="Завершить анимацию и показать готовый потолок"
+                      aria-label="Завершить анимацию и показать готовый потолок"
+                      className="grid h-[26px] w-[26px] place-items-center rounded-md text-graphite/55 transition-colors hover:bg-white hover:text-graphite"
+                    >
+                      <Square size={10.5} strokeWidth={2.5} className="fill-current" />
+                    </button>
+                  )}
+                  {viewMode === "outside" && (
+                    <button
+                      type="button"
+                      aria-pressed={orbitSpin}
+                      onClick={() => setOrbitSpin((v) => !v)}
+                      data-testid="grilyato-3d-orbit-spin"
+                      title={orbitSpin ? "Остановить автоматическое вращение помещения" : "Помещение будет само поворачиваться по часовой стрелке"}
+                      aria-label={orbitSpin ? "Остановить автоматическое вращение помещения" : "Включить автоматическое вращение помещения по часовой стрелке"}
+                      className={cn(
+                        "grid h-[26px] w-[26px] place-items-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+                        orbitSpin
+                          ? "bg-graphite text-pro"
+                          : "text-graphite/55 hover:bg-white hover:text-graphite",
+                      )}
+                    >
+                      <RotateCw
+                        size={11.5}
+                        strokeWidth={2.5}
+                        className={orbitSpin ? "animate-[spin_2.2s_linear_infinite]" : ""}
+                      />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#f4f5f5]">
+              <SceneCanvas
+                scene={fullScene}
+                ariaLabel={`3D-вид помещения (${currentMeta.label}) на весь экран`}
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onEndDrag={endDrag}
+                onDoubleClick={resetView}
+                onWheelZoom={handleWheelZoom}
+                className="h-full max-h-full w-full"
+              />
+
+              {buildAnim && (
+                <div
+                  className="pointer-events-none absolute top-3 left-1/2 flex w-max max-w-[92%] -translate-x-1/2 flex-col gap-1.5 rounded-xl bg-graphite/90 px-3.5 py-2 text-white shadow-lg backdrop-blur-sm"
+                  role="status"
+                  aria-live="polite"
+                  data-testid="grilyato-3d-build-status"
+                >
+                  <div className="flex items-center justify-between gap-4 text-[11.5px] font-bold">
+                    <span className="text-pro tabular">
+                      {buildAnim.activeStage === "done"
+                        ? "Готово"
+                        : `Этап ${buildAnim.stageIndex}/${buildAnim.stageCount}`}
+                    </span>
+                    <span className="truncate">{buildAnim.stageLabel}</span>
+                  </div>
+                  <div className="h-1.5 w-full min-w-[200px] overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className="h-full rounded-full bg-pro transition-[width] duration-75"
+                      style={{ width: `${Math.round(buildAnim.totalProgress * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
