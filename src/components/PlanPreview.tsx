@@ -154,11 +154,14 @@ export function PlanOptionsBar({
   onChange,
   compact = false,
   lightControl,
+  railLabel = "Несущая 2,4 м",
 }: {
   options: GrilyatoPlanOptions;
   onChange: (next: GrilyatoPlanOptions) => void;
   compact?: boolean;
   lightControl?: PlanLightControl;
+  /** Подпись ряда «направление несущей»: у Грильято 2,4 м, у Армстронга 3,7 м. */
+  railLabel?: string;
 }) {
   const setOpt = <K extends keyof GrilyatoPlanOptions>(k: K, v: GrilyatoPlanOptions[K]) => {
     onChange({ ...options, [k]: v });
@@ -206,7 +209,7 @@ export function PlanOptionsBar({
 
       {/* Направление несущей 2,4 м */}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-graphite/50">Несущая 2,4 м</span>
+        <span className="text-[11px] font-bold uppercase tracking-wider text-graphite/50">{railLabel}</span>
         <div className="inline-flex rounded-lg border border-line bg-white p-0.5" role="group" aria-label="Направление несущей направляющей">
           {(
             [

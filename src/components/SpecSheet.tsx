@@ -60,9 +60,17 @@ export function armstrongSpecParams(
   tileId: string,
   profileId: string,
   angleId: string,
+  plan?: GrilyatoPlanLayout,
+  customWallCount?: number,
 ): SpecParam[] {
+  const tileLabel = plan && plan.counts.cutModules > 0
+    ? `${fmt1(res.reshetka)} шт (${fmt.format(plan.counts.fullModules)}+${fmt.format(plan.counts.cutModules)} подр.)`
+    : `${fmt1(res.reshetka)} шт`;
+  const roomLabel = customWallCount
+    ? `Построенное (${customWallCount} стен)`
+    : `${fmt1(input.length)} × ${fmt1(input.width)} м`;
   return [
-    { k: "Помещение", v: `${fmt1(input.length)} × ${fmt1(input.width)} м` },
+    { k: "Помещение", v: roomLabel },
     { k: "Площадь", v: `${fmt1(res.area)} м²` },
     { k: "Периметр", v: `${fmt1(res.perimeter)} м` },
     { k: "Плита", v: getArmstrongTile(tileId).label },
@@ -70,6 +78,7 @@ export function armstrongSpecParams(
     { k: "Угол", v: getArmstrongAngle(angleId).label },
     { k: "Подвес", v: res.hanger.name },
     { k: "Запас", v: `${input.sparePct}%` },
+    { k: "Плиты 600×600", v: tileLabel },
   ];
 }
 

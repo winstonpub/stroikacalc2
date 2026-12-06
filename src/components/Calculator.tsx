@@ -18,7 +18,7 @@ import {
   ChevronLeft, ChevronRight, Maximize2, X, Box,
 } from "lucide-react";
 import {
-  CELL_SIZES, COLORS, DEFAULT_GRILYATO_PLAN_OPTIONS, GRILYATO_ALIGNMENT_LABELS,
+  CELL_SIZES, COLORS, GRILYATO_ALIGNMENT_LABELS,
   GRILYATO_FLOOR_COLORS, GRILYATO_FLOOR_TYPES, GRILYATO_WALL_COLORS, HANGERS,
   calcGrilyato, calcGrilyatoByPlan, fmt, fmt1, fmtMoney, fmtPrice,
   getGrilyatoFloorColor, getGrilyatoWallColor,
@@ -40,18 +40,22 @@ import ArticleCell from "./ArticleCell";
 import CellSchemePreview from "./CellSchemePreview";
 import PlanPreview, { PlanPrintFigure } from "./PlanPreview";
 import Grilyato3DPreview from "./Grilyato3D";
+import Armstrong3DPreview from "./Armstrong3D";
+import ArmstrongPlanPreview, { ArmstrongPlanPrintFigure } from "./ArmstrongPlanPreview";
 import RoomBuilderModal, { RoomContourMiniPreview } from "./RoomBuilderModal";
 import { printSpecificationOverlay } from "../utils/pagePrint";
 import {
   ARMSTRONG_SPEC_TITLE, GRILYATO_SPEC_TITLE, SpecPrintPortal,
   armstrongSpecParams, grilyatoSpecParams,
 } from "./SpecSheet";
+import { calcArmstrongByPlan } from "../data/armstrongPlan";
 import {
-  DEFAULT_GRILYATO_3D_SURFACES,
-  loadArmstrongSetup, loadCalcInput, loadGrilyato3DSurfaces, loadGrilyato3DView, loadGrilyatoCalcMode,
-  loadGrilyatoCustomRoom, loadGrilyatoExactView, loadGrilyatoLights, loadGrilyatoPlanOptions, loadGrilyatoRoomType,
-  saveArmstrongSetup, saveCalcInput, saveGrilyato3DSurfaces, saveGrilyato3DView, saveGrilyatoCalcMode, saveGrilyatoExactView,
-  saveGrilyatoCustomRoom, saveGrilyatoLights, saveGrilyatoPlanOptions, saveGrilyatoRoomType,
+  loadArmstrong3DSurfaces, loadArmstrong3DView, loadArmstrongCalcMode, loadArmstrongCustomRoom, loadArmstrongExactView,
+  loadArmstrongLights, loadArmstrongPlanOptions, loadArmstrongRoomType, loadArmstrongSetup, loadCalcInput, loadGrilyato3DSurfaces, loadGrilyato3DView,
+  loadGrilyatoCalcMode, loadGrilyatoCustomRoom, loadGrilyatoExactView, loadGrilyatoLights, loadGrilyatoPlanOptions, loadGrilyatoRoomType,
+  saveArmstrong3DSurfaces, saveArmstrong3DView, saveArmstrongCalcMode, saveArmstrongCustomRoom, saveArmstrongExactView,
+  saveArmstrongLights, saveArmstrongPlanOptions, saveArmstrongRoomType, saveArmstrongSetup, saveCalcInput, saveGrilyato3DSurfaces, saveGrilyato3DView,
+  saveGrilyatoCalcMode, saveGrilyatoExactView, saveGrilyatoCustomRoom, saveGrilyatoLights, saveGrilyatoPlanOptions, saveGrilyatoRoomType,
   type Grilyato3DSurfaces,
 } from "../utils/calcStorage";
 import { useSiteSettings, type CalcOption } from "../data/siteSettings";
@@ -349,27 +353,29 @@ export default function Calculator({
     mode === "armstrong" ? loadArmstrongSetup().profileId : DEFAULT_ARMSTRONG_PROFILE.id);
   const [angleId, setAngleId] = useState(() =>
     mode === "armstrong" ? loadArmstrongSetup().angleId : DEFAULT_ARMSTRONG_ANGLE.id);
+  /* Режим расчёта, вид, камера 3D и раскладка — у Грильято и Армстронг свои ключи в памяти браузера,
+     чтобы выборы на одной странице не влияли на другую. */
   const [calcMode, setCalcMode] = useState<GrilyatoCalcMode>(() =>
-    mode === "grilyato" ? loadGrilyatoCalcMode() : "formula");
+    armstrong ? loadArmstrongCalcMode() : loadGrilyatoCalcMode());
   const [exactView, setExactView] = useState<GrilyatoExactView>(() =>
-    mode === "grilyato" ? loadGrilyatoExactView() : "plan");
+    armstrong ? loadArmstrongExactView() : loadGrilyatoExactView());
   const [viewMode3D, setViewMode3D] = useState<Grilyato3DViewMode>(() =>
-    mode === "grilyato" ? loadGrilyato3DView() : "corner");
+    armstrong ? loadArmstrong3DView() : loadGrilyato3DView());
   const [surfaces3D, setSurfaces3D] = useState<Grilyato3DSurfaces>(() =>
-    mode === "grilyato" ? loadGrilyato3DSurfaces() : DEFAULT_GRILYATO_3D_SURFACES);
+    armstrong ? loadArmstrong3DSurfaces() : loadGrilyato3DSurfaces());
   const [lightKeys, setLightKeys] = useState<string[]>(() =>
-    mode === "grilyato" ? loadGrilyatoLights() : []);
+    armstrong ? loadArmstrongLights() : loadGrilyatoLights());
   const [planOptions, setPlanOptions] = useState<GrilyatoPlanOptions>(() =>
-    mode === "grilyato" ? loadGrilyatoPlanOptions() : DEFAULT_GRILYATO_PLAN_OPTIONS);
+    armstrong ? loadArmstrongPlanOptions() : loadGrilyatoPlanOptions());
   const [customContour, setCustomContour] = useState<CustomRoomContour | null>(() =>
-    mode === "grilyato" ? loadGrilyatoCustomRoom() : null);
+    armstrong ? loadArmstrongCustomRoom() : loadGrilyatoCustomRoom());
   const [roomType, setRoomType] = useState<GrilyatoRoomType>(() =>
-    mode === "grilyato" ? loadGrilyatoRoomType() : "rect");
+    armstrong ? loadArmstrongRoomType() : loadGrilyatoRoomType());
   const [builderOpen, setBuilderOpen] = useState(false);
   const [builderFresh, setBuilderFresh] = useState(false);
 
-  const activeContour = !armstrong && roomType === "custom" ? customContour : null;
-  const exactMode = !armstrong && calcMode === "exact";
+  const activeContour = roomType === "custom" ? customContour : null;
+  const exactMode = calcMode === "exact";
   const show3D = exactMode && exactView === "3d";
   const selectedTile = getArmstrongTile(tileId);
   const selectedProfile = getArmstrongProfile(profileId);
@@ -377,12 +383,18 @@ export default function Calculator({
   const selectedWallColor = getGrilyatoWallColor(surfaces3D.wallColorId);
   const selectedFloorColor = getGrilyatoFloorColor(surfaces3D.floorColorId);
   const exactRes = useMemo(
-    () => (exactMode ? calcGrilyatoByPlan(input, prices, planOptions, activeContour, lightKeys) : null),
-    [exactMode, input, prices, planOptions, activeContour, lightKeys],
+    () => (exactMode
+      ? armstrong
+        ? calcArmstrongByPlan(input, prices, planOptions, activeContour, tileId, profileId, angleId, lightKeys)
+        : calcGrilyatoByPlan(input, prices, planOptions, activeContour, lightKeys)
+      : null),
+    armstrong
+      ? [exactMode, input, prices, planOptions, activeContour, tileId, profileId, angleId, lightKeys]
+      : [exactMode, input, prices, planOptions, activeContour, lightKeys],
   );
   const res = useMemo(
     () => (armstrong
-      ? calcArmstrong(input, prices, tileId, profileId, angleId)
+      ? (exactRes ?? calcArmstrong(input, prices, tileId, profileId, angleId, activeContour))
       : exactRes ?? calcGrilyato(input, prices, activeContour)),
     [armstrong, exactRes, input, prices, tileId, profileId, angleId, activeContour],
   );
@@ -431,23 +443,28 @@ export default function Calculator({
   }, [input, armstrong, tileId, profileId, angleId]);
 
   useEffect(() => {
-    if (!armstrong) saveGrilyatoCalcMode(calcMode);
+    if (armstrong) saveArmstrongCalcMode(calcMode);
+    else saveGrilyatoCalcMode(calcMode);
   }, [armstrong, calcMode]);
 
   useEffect(() => {
-    if (!armstrong) saveGrilyatoExactView(exactView);
+    if (armstrong) saveArmstrongExactView(exactView);
+    else saveGrilyatoExactView(exactView);
   }, [armstrong, exactView]);
 
   useEffect(() => {
-    if (!armstrong) saveGrilyato3DView(viewMode3D);
+    if (armstrong) saveArmstrong3DView(viewMode3D);
+    else saveGrilyato3DView(viewMode3D);
   }, [armstrong, viewMode3D]);
 
   useEffect(() => {
-    if (!armstrong) saveGrilyato3DSurfaces(surfaces3D);
+    if (armstrong) saveArmstrong3DSurfaces(surfaces3D);
+    else saveGrilyato3DSurfaces(surfaces3D);
   }, [armstrong, surfaces3D]);
 
   useEffect(() => {
-    if (!armstrong) saveGrilyatoLights(lightKeys);
+    if (armstrong) saveArmstrongLights(lightKeys);
+    else saveGrilyatoLights(lightKeys);
   }, [armstrong, lightKeys]);
 
   /* Автоматически удаляем светильники, которые после смены размеров/раскладки попали на подрезку или за пределы комнаты */
@@ -464,15 +481,18 @@ export default function Calculator({
   const clearLights = () => setLightKeys([]);
 
   useEffect(() => {
-    if (!armstrong) saveGrilyatoPlanOptions(planOptions);
+    if (armstrong) saveArmstrongPlanOptions(planOptions);
+    else saveGrilyatoPlanOptions(planOptions);
   }, [armstrong, planOptions]);
 
   useEffect(() => {
-    if (!armstrong) saveGrilyatoRoomType(roomType);
+    if (armstrong) saveArmstrongRoomType(roomType);
+    else saveGrilyatoRoomType(roomType);
   }, [armstrong, roomType]);
 
   useEffect(() => {
-    if (!armstrong) saveGrilyatoCustomRoom(customContour);
+    if (armstrong) saveArmstrongCustomRoom(customContour);
+    else saveGrilyatoCustomRoom(customContour);
   }, [armstrong, customContour]);
 
   const openRoomBuilder = (fresh = false) => {
@@ -503,8 +523,17 @@ export default function Calculator({
   };
 
   const persistSetup = () => {
-    if (armstrong) saveArmstrongSetup({ input, tileId, profileId, angleId });
-    else {
+    if (armstrong) {
+      saveArmstrongSetup({ input, tileId, profileId, angleId });
+      saveArmstrongCalcMode(calcMode);
+      saveArmstrongExactView(exactView);
+      saveArmstrong3DView(viewMode3D);
+      saveArmstrong3DSurfaces(surfaces3D);
+      saveArmstrongPlanOptions(planOptions);
+      saveArmstrongRoomType(roomType);
+      saveArmstrongCustomRoom(customContour);
+      saveArmstrongLights(lightKeys);
+    } else {
       saveCalcInput(input);
       saveGrilyatoCalcMode(calcMode);
       saveGrilyatoExactView(exactView);
@@ -566,7 +595,7 @@ export default function Calculator({
         : `Ячейка;${res.cell.key} мм;Цвет;${res.color.name};Подвес;${res.hanger.name};Запас;${input.sparePct}%`,
       ...(exactRes
         ? [
-            `Способ расчёта;Точный расчёт (по плану монтажа);Раскладка;${GRILYATO_ALIGNMENT_LABELS[planOptions.alignment]};Несущая 2,4 м;${
+            `Способ расчёта;Точный расчёт (по плану монтажа);Раскладка;${GRILYATO_ALIGNMENT_LABELS[planOptions.alignment]};Несущая ${armstrong ? "3,7 м" : "2,4 м"};${
               planOptions.railDirection === "length" ? "Вдоль длины" : "Вдоль ширины"
             };Обрезки;${planOptions.reuseOffcuts ? "учитываются" : "без учёта"}`,
           ]
@@ -596,7 +625,7 @@ export default function Calculator({
 
   /* Печать: тот же лист «Спецификация материалов», что и на отдельной странице сметы (см. SpecSheet.tsx) */
   const specParams = armstrong
-    ? armstrongSpecParams(input, res, tileId, profileId, angleId)
+    ? armstrongSpecParams(input, res, tileId, profileId, angleId, exactRes?.plan, activeContour?.points.length)
     : grilyatoSpecParams(input, res, exactRes?.plan, activeContour?.points.length);
 
   const handlePrint = () => {
@@ -630,16 +659,15 @@ export default function Calculator({
             <h2 className={dc("text-[32px] lg:text-[46px] font-black leading-[1.02] tracking-[-0.01em]", "text-[24px] lg:text-[30px] font-black leading-[1.05] tracking-[-0.01em]")}>
               Соберите свой потолок
             </h2>
-            {!armstrong && (
-              <div
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-xl border border-line bg-white p-1 shadow-[0_1px_6px_rgba(20,25,27,0.04)]",
-                  dc("mt-4", "mt-2.5"),
-                )}
-                role="group"
-                aria-label="Способ расчёта потолка Грильято"
-                data-testid="grilyato-calc-mode"
-              >
+            <div
+              className={cn(
+                "inline-flex items-center gap-1 rounded-xl border border-line bg-white p-1 shadow-[0_1px_6px_rgba(20,25,27,0.04)]",
+                dc("mt-4", "mt-2.5"),
+              )}
+              role="group"
+              aria-label={armstrong ? "Способ расчёта потолка Армстронг" : "Способ расчёта потолка Грильято"}
+              data-testid={armstrong ? "armstrong-calc-mode" : "grilyato-calc-mode"}
+            >
                 <button
                   type="button"
                   aria-pressed={calcMode === "formula"}
@@ -679,7 +707,6 @@ export default function Calculator({
                   Точный расчёт
                 </button>
               </div>
-            )}
           </div>
           <div className="flex flex-wrap items-center gap-3">
             {!compact && (
@@ -691,6 +718,15 @@ export default function Calculator({
             {armstrong && <CompactViewToggle compact={compact} onToggle={() => setCompact((v) => !v)} />}
           </div>
         </motion.div>
+
+        {/* БЛОК: Быстрая подсказка о способе расчёта | ЗА ЧТО ОТВЕЧАЕТ: Одна строка под заголовком поясняет разницу «Быстрый» (формулы) и «Точный» (по плану монтажа) | КАК ИЗМЕНИТЬ: Текст меняется здесь */}
+        {armstrong && (
+          <p className={dc("mb-5 -mt-3 text-[12.5px] font-medium text-graphite/50", "mb-3 -mt-2 text-[11px] font-medium text-graphite/50")}>
+            {exactMode
+              ? "Точный расчёт: план монтажа по сетке 600×600 — плиты, несущие 3,7 м, поперечные 1,2 / 0,6 м, подвесы и угол считаются по схеме."
+              : "Быстрый расчёт: количество комплектующих считается по нормам расхода на 1 м²."}
+          </p>
+        )}
 
         <div className={cn("grid lg:grid-cols-[400px_minmax(0,1fr)] xl:grid-cols-[440px_minmax(0,1fr)] items-start", dc("gap-5", "gap-3"))}>
           {/* БЛОК: Левая панель параметров помещения и выбора материалов | ЗА ЧТО ОТВЕЧАЕТ: Ввод длины/ширины, карточки площади/периметра, переключатели комплектующих, подвеса и ползунок запаса | ОТКУДА ДАННЫЕ: Справочники src/data/grilyato.ts и src/data/armstrong.ts | КАК ИЗМЕНИТЬ: Состав вариантов меняется в файлах src/data/, подписи полей — здесь */}
@@ -705,17 +741,16 @@ export default function Calculator({
             )}
           >
             <div className={dc("space-y-5", "space-y-2.5")}>
-              {!armstrong && (
-                <div>
-                  <div className={dc("text-[12px] font-extrabold uppercase tracking-wider text-graphite/50 mb-2", "text-[11px] font-extrabold uppercase tracking-wider text-graphite/50 mb-1.5")}>
-                    Тип помещения
-                  </div>
-                  <div
-                    className="grid grid-cols-2 gap-1 rounded-xl bg-smoke p-1"
-                    role="group"
-                    aria-label="Тип помещения"
-                    data-testid="grilyato-room-type"
-                  >
+              <div>
+                <div className={dc("text-[12px] font-extrabold uppercase tracking-wider text-graphite/50 mb-2", "text-[11px] font-extrabold uppercase tracking-wider text-graphite/50 mb-1.5")}>
+                  Тип помещения
+                </div>
+                <div
+                  className="grid grid-cols-2 gap-1 rounded-xl bg-smoke p-1"
+                  role="group"
+                  aria-label="Тип помещения"
+                  data-testid={armstrong ? "armstrong-room-type" : "grilyato-room-type"}
+                >
                     <button
                       type="button"
                       aria-pressed={roomType === "rect"}
@@ -753,10 +788,9 @@ export default function Calculator({
                       Построить
                     </button>
                   </div>
-                </div>
-              )}
+              </div>
 
-              {!armstrong && exactMode && (
+              {exactMode && (
                 <div>
                   <div className={dc("text-[12px] font-extrabold uppercase tracking-wider text-graphite/50 mb-2", "text-[11px] font-extrabold uppercase tracking-wider text-graphite/50 mb-1.5")}>
                     Вид
@@ -765,7 +799,7 @@ export default function Calculator({
                     className="grid grid-cols-2 gap-1 rounded-xl bg-smoke p-1"
                     role="group"
                     aria-label="Вид точного расчёта: план монтажа или 3D-осмотр"
-                    data-testid="grilyato-exact-view"
+                    data-testid={armstrong ? "armstrong-exact-view" : "grilyato-exact-view"}
                   >
                     <button
                       type="button"
@@ -807,10 +841,10 @@ export default function Calculator({
                 </div>
               )}
 
-              {/* БЛОК: Цвет стен и Пол (только в 3D-виде на странице Грильято) — кружки цветов идентичны странице «Сайдинг» */}
-              {!armstrong && show3D && (
+              {/* БЛОК: Цвет стен и Пол (только в 3D-виде на страницах Грильято и Армстронг) — кружки цветов идентичны странице «Сайдинг» */}
+              {show3D && (
                 <>
-                  <div data-testid="grilyato-3d-wall-colors">
+                  <div data-testid={armstrong ? "armstrong-3d-wall-colors" : "grilyato-3d-wall-colors"}>
                     <div className="mb-1 flex items-baseline justify-between gap-2">
                       <span className="text-[11px] font-extrabold uppercase tracking-wider text-graphite/50">
                         Цвет стен
@@ -846,7 +880,7 @@ export default function Calculator({
                     </div>
                   </div>
 
-                  <div data-testid="grilyato-3d-floor">
+                  <div data-testid={armstrong ? "armstrong-3d-floor" : "grilyato-3d-floor"}>
                     <div className="mb-1 flex items-baseline justify-between gap-2">
                       <span className="text-[11px] font-extrabold uppercase tracking-wider text-graphite/50">
                         Пол
@@ -1043,7 +1077,11 @@ export default function Calculator({
                 </div>
 
                 <div className="text-[12px] text-graphite/50 font-medium">
-                  Расчёт по формулам таблицы «Армстронг». Плита 600×600, шаг профилей 600 мм.
+                  {exactMode
+                    ? "Точный расчёт: каркас по сетке 600×600 — несущие 3,7 м с шагом 1,2 м, поперечные 1,2 и 0,6 м, плиты 600×600."
+                    : activeContour
+                      ? "Быстрый расчёт по построенному помещению: площадь и периметр — по контуру, количество — по нормам расхода на 1 м²."
+                      : "Расчёт по формулам таблицы «Армстронг». Плита 600×600, шаг профилей 600 мм."}
                 </div>
               </div>
             ) : (
@@ -1192,7 +1230,21 @@ export default function Calculator({
 
           {/* БЛОК: Правая колонка с планом монтажа (в режиме «Точно»), итоговой карточкой и таблицей спецификации | ЗА ЧТО ОТВЕЧАЕТ: Показывает план монтажа над итогами, общую сумму сметы, цену за 1 м² и полный перечень товаров с артикулами и ценами | ОТКУДА ДАННЫЕ: Результат res из calcGrilyato / calcGrilyatoByPlan / calcArmstrong | КАК ИЗМЕНИТЬ: Подписи показателей меняются внутри соответствующих карточек ниже */}
           <div className={dc("space-y-5 min-w-0", "space-y-3 min-w-0")}>
-            {show3D && exactRes && (
+            {show3D && exactRes && armstrong && (
+              <Armstrong3DPreview
+                input={input}
+                plan={exactRes.plan}
+                viewMode={viewMode3D}
+                onChangeViewMode={setViewMode3D}
+                wallColorId={surfaces3D.wallColorId}
+                floorType={surfaces3D.floorType}
+                floorColorId={surfaces3D.floorColorId}
+                compact={compact}
+                tileId={tileId}
+              />
+            )}
+
+            {show3D && exactRes && !armstrong && (
               <Grilyato3DPreview
                 input={input}
                 plan={exactRes.plan}
@@ -1205,7 +1257,20 @@ export default function Calculator({
               />
             )}
 
-            {exactMode && !show3D && exactRes && (
+            {exactMode && !show3D && exactRes && armstrong && (
+              <ArmstrongPlanPreview
+                plan={exactRes.plan}
+                options={planOptions}
+                onChangeOptions={setPlanOptions}
+                input={input}
+                tileLabel={selectedTile.label}
+                compact={compact}
+                onToggleLight={toggleLight}
+                onClearLights={clearLights}
+              />
+            )}
+
+            {exactMode && !show3D && exactRes && !armstrong && (
               <PlanPreview
                 input={input}
                 blocks={res.reshetka}
@@ -1269,7 +1334,15 @@ export default function Calculator({
                     {armstrong ? (
                       <div className="flex justify-between gap-3">
                         <span>{selectedTile.packQty ? "Комплектов" : "Плит 600×600"}</span>
-                        <span className="text-white tabular">{fmt1(res.reshetka)} шт</span>
+                        <span className="text-white tabular">
+                          {fmt1(res.rows.find((r) => r.key === "tile")?.qty ?? res.reshetka)} шт
+                          {exactRes && (
+                            <span className="ml-1 text-[11px] font-semibold text-white/50">
+                              ({fmt.format(exactRes.plan.counts.totalModules)} {selectedTile.packQty ? "плит" : "шт"}
+                              {exactRes.plan.counts.cutModules > 0 ? `, ${fmt.format(exactRes.plan.counts.cutModules)} подр.` : ""})
+                            </span>
+                          )}
+                        </span>
                       </div>
                     ) : (
                       <div className="flex justify-between gap-3">
@@ -1454,26 +1527,28 @@ export default function Calculator({
         params={specParams}
         planNode={
           exactRes ? (
-            <PlanPrintFigure
-              input={input}
-              plan={exactRes.plan}
-              lockedEdges={activeContour?.lockedEdges}
-            />
+            armstrong ? (
+              <ArmstrongPlanPrintFigure plan={exactRes.plan} lengthM={input.length} widthM={input.width} />
+            ) : (
+              <PlanPrintFigure
+                input={input}
+                plan={exactRes.plan}
+                lockedEdges={activeContour?.lockedEdges}
+              />
+            )
           ) : undefined
         }
         res={res}
         armstrong={armstrong}
       />
 
-      {!armstrong && (
-        <RoomBuilderModal
+      <RoomBuilderModal
           open={builderOpen}
           initialContour={customContour}
           startFresh={builderFresh}
-          onApply={handleApplyContour}
-          onClose={handleCloseBuilder}
-        />
-      )}
+        onApply={handleApplyContour}
+        onClose={handleCloseBuilder}
+      />
     </section>
   );
 }

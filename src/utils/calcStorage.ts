@@ -307,6 +307,30 @@ export function saveGrilyatoPlanOptions(options: GrilyatoPlanOptions): void {
   } catch {}
 }
 
+/* БЛОК: Светильники 600×600 на плане Армстронг (armstrong:lights)
+ * ЗА ЧТО ОТВЕЧАЕТ: Хранит ключи «col:row» целых плит, заменённых светильниками, для страницы «Армстронг»
+ *   (у Грильято — свой ключ GRILYATO_LIGHTS_KEY, выборы страниц не влияют друг на друга). */
+const ARMSTRONG_LIGHTS_KEY = "armstrong:lights";
+
+export function loadArmstrongLights(): string[] {
+  try {
+    const raw = localStorage.getItem(ARMSTRONG_LIGHTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === "string" && /^\d+:\d+$/.test(v));
+  } catch {
+    return [];
+  }
+}
+
+export function saveArmstrongLights(keys: readonly string[]): void {
+  try {
+    if (keys.length === 0) localStorage.removeItem(ARMSTRONG_LIGHTS_KEY);
+    else localStorage.setItem(ARMSTRONG_LIGHTS_KEY, JSON.stringify(keys));
+  } catch {}
+}
+
 /* БЛОК: Структура и стартовый набор расчёта Армстронг (ArmstrongSetup, DEFAULT_ARMSTRONG_SETUP)
  * ЗА ЧТО ОТВЕЧАЕТ: Описывает полный выбор пользователя в калькуляторе Армстронг (размеры комнаты + выбранная плита, профиль и пристенный угол) и задаёт вариант по умолчанию.
  * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Идентификаторы tileId, profileId и angleId соответствуют id товаров из файла src/data/armstrong.ts.
@@ -333,6 +357,158 @@ export const DEFAULT_ARMSTRONG_SETUP: ArmstrongSetup = {
 export function saveArmstrongSetup(setup: ArmstrongSetup): void {
   try {
     localStorage.setItem(ARMSTRONG_KEY, JSON.stringify(setup));
+  } catch {}
+}
+
+/* БЛОК: Сохранение режима расчёта, вида, раскладки и 3D-настроек Армстронг
+ * ЗА ЧТО ОТВЕЧАЕТ: Запоминает для страницы «Армстронг» те же настройки, что и для Грильято
+ *   (способ расчёта «Быстрый» / «Точный», вид «План» / «3D», раскладка, тип помещения, контур,
+ *   камера 3D, цвет стен и пол), но под отдельными ключами — чтобы выборы на двух страницах
+ *   не влияли друг на друга.
+ * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: localStorage браузера (ключи с префиксом "armstrong:").
+ * КАК ИЗМЕНИТЬ: Менять не требуется. */
+const ARMSTRONG_MODE_KEY = "armstrong:calc-mode";
+const ARMSTRONG_EXACT_VIEW_KEY = "armstrong:exact-view";
+const ARMSTRONG_PLAN_KEY = "armstrong:plan-options";
+const ARMSTRONG_3D_VIEW_KEY = "armstrong:3d-view";
+const ARMSTRONG_ROOM_TYPE_KEY = "armstrong:room-type";
+const ARMSTRONG_CUSTOM_ROOM_KEY = "armstrong:custom-room";
+const ARMSTRONG_3D_SURFACES_KEY = "armstrong:3d-surfaces";
+
+export function loadArmstrongCalcMode(): GrilyatoCalcMode {
+  try {
+    const raw = localStorage.getItem(ARMSTRONG_MODE_KEY);
+    if (raw === "exact" || raw === "3d") return "exact";
+    return "formula";
+  } catch {
+    return "formula";
+  }
+}
+
+export function saveArmstrongCalcMode(mode: GrilyatoCalcMode): void {
+  try {
+    localStorage.setItem(ARMSTRONG_MODE_KEY, mode);
+  } catch {}
+}
+
+export function loadArmstrongExactView(): GrilyatoExactView {
+  try {
+    if (localStorage.getItem(ARMSTRONG_EXACT_VIEW_KEY) === "3d") return "3d";
+    return "plan";
+  } catch {
+    return "plan";
+  }
+}
+
+export function saveArmstrongExactView(view: GrilyatoExactView): void {
+  try {
+    localStorage.setItem(ARMSTRONG_EXACT_VIEW_KEY, view);
+  } catch {}
+}
+
+export function loadArmstrongPlanOptions(): GrilyatoPlanOptions {
+  try {
+    const raw = localStorage.getItem(ARMSTRONG_PLAN_KEY);
+    if (!raw) return DEFAULT_GRILYATO_PLAN_OPTIONS;
+    const parsed = JSON.parse(raw) as Partial<GrilyatoPlanOptions>;
+    return {
+      alignment:
+        parsed.alignment === "center" ||
+        parsed.alignment === "topLeft" ||
+        parsed.alignment === "bottomLeft" ||
+        parsed.alignment === "topRight" ||
+        parsed.alignment === "bottomRight"
+          ? parsed.alignment
+          : "center",
+      railDirection: parsed.railDirection === "width" ? "width" : "length",
+      reuseOffcuts: typeof parsed.reuseOffcuts === "boolean" ? parsed.reuseOffcuts : DEFAULT_GRILYATO_PLAN_OPTIONS.reuseOffcuts,
+    };
+  } catch {
+    return DEFAULT_GRILYATO_PLAN_OPTIONS;
+  }
+}
+
+export function saveArmstrongPlanOptions(options: GrilyatoPlanOptions): void {
+  try {
+    localStorage.setItem(ARMSTRONG_PLAN_KEY, JSON.stringify(options));
+  } catch {}
+}
+
+export function loadArmstrong3DView(): Grilyato3DViewMode {
+  try {
+    const raw = localStorage.getItem(ARMSTRONG_3D_VIEW_KEY);
+    if (raw === "center" || raw === "outside") return raw;
+    return "corner";
+  } catch {
+    return "corner";
+  }
+}
+
+export function saveArmstrong3DView(view: Grilyato3DViewMode): void {
+  try {
+    localStorage.setItem(ARMSTRONG_3D_VIEW_KEY, view);
+  } catch {}
+}
+
+export function loadArmstrongRoomType(): GrilyatoRoomType {
+  try {
+    const raw = localStorage.getItem(ARMSTRONG_ROOM_TYPE_KEY);
+    if (raw === "custom" && loadArmstrongCustomRoom()) return "custom";
+    return "rect";
+  } catch {
+    return "rect";
+  }
+}
+
+export function saveArmstrongRoomType(roomType: GrilyatoRoomType): void {
+  try {
+    localStorage.setItem(ARMSTRONG_ROOM_TYPE_KEY, roomType);
+  } catch {}
+}
+
+export function loadArmstrongCustomRoom(): CustomRoomContour | null {
+  try {
+    const raw = localStorage.getItem(ARMSTRONG_CUSTOM_ROOM_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CustomRoomContour>;
+    if (!Array.isArray(parsed.points) || parsed.points.length < 3) return null;
+    const points: RoomPoint[] = [];
+    for (const item of parsed.points) {
+      if (!item || typeof item.x !== "number" || typeof item.y !== "number" || !Number.isFinite(item.x) || !Number.isFinite(item.y)) return null;
+      points.push({ x: item.x, y: item.y });
+    }
+    if (!isSimplePolygon(points)) return null;
+    const lockedEdges = points.map((_, i) => Boolean(parsed.lockedEdges?.[i]));
+    return { points, lockedEdges };
+  } catch {
+    return null;
+  }
+}
+
+export function saveArmstrongCustomRoom(contour: CustomRoomContour | null): void {
+  try {
+    if (!contour) localStorage.removeItem(ARMSTRONG_CUSTOM_ROOM_KEY);
+    else localStorage.setItem(ARMSTRONG_CUSTOM_ROOM_KEY, JSON.stringify(contour));
+  } catch {}
+}
+
+export function loadArmstrong3DSurfaces(): Grilyato3DSurfaces {
+  try {
+    const raw = localStorage.getItem(ARMSTRONG_3D_SURFACES_KEY);
+    if (!raw) return DEFAULT_GRILYATO_3D_SURFACES;
+    const parsed = JSON.parse(raw) as Partial<Grilyato3DSurfaces>;
+    const wallColorId = GRILYATO_WALL_COLORS.some((c) => c.id === parsed.wallColorId) ? String(parsed.wallColorId) : DEFAULT_GRILYATO_WALL_COLOR;
+    const floorType: GrilyatoFloorType = parsed.floorType === "tile" || parsed.floorType === "concrete" ? parsed.floorType : "laminate";
+    const floorColorId = GRILYATO_FLOOR_COLORS.some((c) => c.id === parsed.floorColorId) ? String(parsed.floorColorId) : DEFAULT_GRILYATO_FLOOR_COLOR;
+    return { wallColorId, floorType, floorColorId };
+  } catch {
+    return DEFAULT_GRILYATO_3D_SURFACES;
+  }
+}
+
+export function saveArmstrong3DSurfaces(surfaces: Grilyato3DSurfaces): void {
+  try {
+    localStorage.setItem(ARMSTRONG_3D_SURFACES_KEY, JSON.stringify(surfaces));
   } catch {}
 }
 

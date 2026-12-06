@@ -11,6 +11,7 @@ import {
   HANGERS, type CalcInput, type CalcResult, type GrilyatoColor, type SpecRow,
 } from "./grilyato";
 import type { PriceMap } from "./prices";
+import { isSimplePolygon, normalizeRoomPoints, type CustomRoomContour } from "./roomPolygon";
 import { assetUrl } from "../utils/router";
 
 const ceil = Math.ceil;
@@ -30,6 +31,9 @@ export interface ArmstrongTile {
   image: string;
   gallery?: string[];
   packQty?: number;
+  /** Фактура лицевой поверхности для 3D-визуализации: «perforated» — плита с перфорацией
+   *  (сетка мелких отверстий), по умолчанию «plain» — гладкая плита. */
+  surface?: "plain" | "perforated";
 }
 
 export const DEFAULT_ARMSTRONG_TILE: ArmstrongTile = {
@@ -72,6 +76,7 @@ export const ARMSTRONG_TILES: readonly ArmstrongTile[] = [
     name: "Потолочная панель AP600A6 Tegular/Т-24 перф. белый",
     art: "12903354", image: `${IMG}tile-perforated-1.webp`,
     gallery: [`${IMG}tile-perforated-1.webp`, `${IMG}tile-perforated-2.webp`],
+    surface: "perforated",
   },
   {
     id: "so-dae-10", label: "Комплект SO-DAE 10 мм · 16 шт.",
@@ -89,6 +94,11 @@ export const ARMSTRONG_TILES: readonly ArmstrongTile[] = [
   },
   DEFAULT_ARMSTRONG_TILE,
 ];
+
+/** True, если у плиты перфорированная лицевая поверхность (показывается сеткой отверстий в 3D). */
+export function isPerforatedArmstrongTile(id: string): boolean {
+  return getArmstrongTile(id).surface === "perforated";
+}
 
 export function getArmstrongTile(id: string): ArmstrongTile {
   return ARMSTRONG_TILES.find((tile) => tile.id === id) ?? DEFAULT_ARMSTRONG_TILE;
@@ -167,6 +177,7 @@ export function calcArmstrong(
   tileId = DEFAULT_ARMSTRONG_TILE.id,
   profileId = DEFAULT_ARMSTRONG_PROFILE.id,
   angleId = DEFAULT_ARMSTRONG_ANGLE.id,
+  customContour?: CustomRoomContour | null,
 ): CalcResult {
   const tile = getArmstrongTile(tileId);
   const profile = getArmstrongProfile(profileId);
@@ -174,8 +185,14 @@ export function calcArmstrong(
   const hanger = HANGERS.find((h) => h.len === input.hangerLen) ?? HANGERS[1];
   const f = 1 + Math.min(50, Math.max(0, input.sparePct)) / 100;
 
-  const area = input.length * input.width;
-  const perimeter = 2 * input.length + 2 * input.width;
+  /* Построенное помещение («Построить»): площадь и периметр берём по контуру, а не по прямоугольнику. */
+  const customNorm =
+    customContour && isSimplePolygon(customContour.points)
+      ? normalizeRoomPoints(customContour.points)
+      : null;
+
+  const area = customNorm ? customNorm.area : input.length * input.width;
+  const perimeter = customNorm ? customNorm.perimeter : 2 * input.length + 2 * input.width;
 
   const tiles = ceil((area * f) / 0.36 / (tile.packQty ?? 1));
   const main37 = ceil((area * 0.83 * f) / 3.7);
