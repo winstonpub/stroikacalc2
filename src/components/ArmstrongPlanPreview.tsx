@@ -13,6 +13,7 @@
  * ========================================================================= */
 
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import { LayoutGrid, Maximize2, Scissors, X } from "lucide-react";
 import {
   ARMSTRONG_CROSS06_STOCK_MM,
@@ -425,7 +426,7 @@ export function ArmstrongPlanSvg({
               );
             })()}
 
-            {/* Установленные светильники 600×600 (заменяют целые плиты, +4 угловых подвеса каждый) */}
+            {/* Установленные светильники 600×600 (заменяют целые плиты, без дополнительных подвесов) */}
             {plan.lights.length > 0 && (
               <g pointerEvents="none">
                 {plan.lights.map((lt) => {
@@ -437,8 +438,6 @@ export function ArmstrongPlanSvg({
                   const iw = Math.max(2, lw - pad * 2);
                   const ih = Math.max(2, lh - pad * 2);
                   const showInner = iw >= 14;
-                  const hOff = Math.max(3, lw * 0.14);
-                  const lhR = Math.max(1.3, hangerR * 0.72);
                   return (
                     <g key={`lt-${lt.key}`} data-testid={`plan-light-${lt.key}`}>
                       <rect x={lx + pad} y={ly + pad} width={iw} height={ih} rx={Math.min(2, iw * 0.06)} fill="#fffdf2" stroke="#eab308" strokeWidth={Math.max(1, 1.5 * densityScale)} />
@@ -448,10 +447,6 @@ export function ArmstrongPlanSvg({
                           <line x1={lx + pad + iw * 0.26} y1={ly + pad + ih * 0.74} x2={lx + pad + iw * 0.74} y2={ly + pad + ih * 0.26} stroke="#d4a717" strokeWidth="0.85" strokeOpacity="0.65" />
                         </>
                       )}
-                      {lw >= 16 &&
-                        ([[lx + hOff, ly + hOff], [lx + lw - hOff, ly + hOff], [lx + lw - hOff, ly + lh - hOff], [lx + hOff, ly + lh - hOff]] as const).map(([cx, cy], ci) => (
-                          <circle key={ci} cx={cx} cy={cy} r={lhR} fill="#20282b" stroke={MAIN_COLOR} strokeWidth={Math.max(0.75, hangerRing * 0.75)} />
-                        ))}
                     </g>
                   );
                 })}
@@ -582,7 +577,7 @@ export default function ArmstrongPlanPreview({
       if (!hovered.isFull) return `Плита ${hovered.col + 1}×${hovered.row + 1} (${fmt.format(hovered.wMm)}×${fmt.format(hovered.hMm)} мм) — подрезка, светильник ставится только в цельную плиту 600×600`;
       return lightKeySet.has(`${hovered.col}:${hovered.row}`)
         ? `Светильник ${hovered.col + 1}×${hovered.row + 1} · нажмите, чтобы вернуть плиту`
-        : `Плита ${hovered.col + 1}×${hovered.row + 1} (600×600) · нажмите, чтобы поставить светильник (+4 подвеса, −1 плита)`;
+        : `Плита ${hovered.col + 1}×${hovered.row + 1} (600×600) · нажмите, чтобы поставить светильник (−1 плита)`;
     }
     return hovered
       ? `Плита ${hovered.col + 1}×${hovered.row + 1} · ${fmt.format(hovered.wMm)} × ${fmt.format(hovered.hMm)} мм · ${hovered.isFull ? "цельная 600×600" : "подрезка из целой плиты"}`
@@ -612,11 +607,11 @@ export default function ArmstrongPlanPreview({
           </button>
         </div>
 
-        <PlanOptionsBar options={options} onChange={onChangeOptions} compact={compact} lightControl={lightControl} railLabel="Несущая 3,7 м" />
+        <PlanOptionsBar options={options} onChange={onChangeOptions} compact={compact} lightControl={lightControl} railLabel="Т-профиль 3.7 м" />
 
         {lightMode && canEditLights ? (
           <div className="relative block w-full bg-white text-left" aria-label="Редактирование светильников 600×600 на плане монтажа">
-            <div className={cn("mx-auto w-full", compact ? "max-h-[340px] flex items-center justify-center p-1.5" : "p-2 lg:p-3")}>
+            <div className={cn("ceiling-plan-fit mx-auto w-full", compact ? "max-h-[340px] flex items-center justify-center p-1.5" : "p-2 lg:p-3")}>
               <ArmstrongPlanSvg {...svgProps} className={compact ? "max-h-[328px] w-full" : "max-h-[420px] w-full"} />
             </div>
           </div>
@@ -628,7 +623,7 @@ export default function ArmstrongPlanPreview({
             aria-label="Открыть план монтажа на весь экран"
             className="group relative block w-full cursor-zoom-in bg-white text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pro"
           >
-            <div className={cn("mx-auto w-full", compact ? "max-h-[340px] flex items-center justify-center p-1.5" : "p-2 lg:p-3")}>
+            <div className={cn("ceiling-plan-fit mx-auto w-full", compact ? "max-h-[340px] flex items-center justify-center p-1.5" : "p-2 lg:p-3")}>
               <ArmstrongPlanSvg {...svgProps} className={compact ? "max-h-[328px] w-full" : "max-h-[420px] w-full"} />
             </div>
           </button>
@@ -648,13 +643,17 @@ export default function ArmstrongPlanPreview({
 
         <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-line font-semibold text-graphite/65", compact ? "px-3 py-2 text-[11px] lg:px-4" : "px-4 py-2.5 text-[11.5px] lg:px-5")}>
           <Legend compact={compact} lights={plan.lights.length} />
-          <span className="ml-auto text-[11px] font-semibold text-graphite/45 tabular">
-            плит: {fmt.format(c.totalModules)} шт ({fmt.format(c.fullModules)} целых{c.cutModules ? ` + ${fmt.format(c.cutModules)} подр.` : ""}){plan.lights.length > 0 ? ` · светильников: ${fmt.format(plan.lights.length)}` : ""}{sparePct > 0 ? ` · в смете +${sparePct}%` : ""}
-          </span>
+          {sparePct > 0 && (
+            <span className="ml-auto text-[11px] font-semibold text-graphite/45 tabular">
+              в смете +{sparePct}%
+            </span>
+          )}
         </div>
       </div>
 
-      {zoomed && (
+      {/* Полноэкранное окно вынесено в document.body: карточка плана стоит в закреплённом при прокрутке
+          блоке, и без выноса окно оказалось бы под шапкой сайта */}
+      {zoomed && createPortal(
         <div className="fixed inset-0 z-[100] flex flex-col bg-graphite/95 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="План монтажа потолка Армстронг на весь экран" onClick={() => setZoomed(false)}>
           <div className="flex items-start justify-between gap-4 text-white">
             <div>
@@ -669,7 +668,7 @@ export default function ArmstrongPlanPreview({
             </button>
           </div>
           <div className="mt-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white" onClick={(e) => e.stopPropagation()}>
-            <PlanOptionsBar options={options} onChange={onChangeOptions} compact={compact} lightControl={lightControl} railLabel="Несущая 3,7 м" />
+            <PlanOptionsBar options={options} onChange={onChangeOptions} compact={compact} lightControl={lightControl} railLabel="Т-профиль 3.7 м" />
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-3 sm:p-5">
               <div className="w-full max-w-[1400px]">
                 <ArmstrongPlanSvg {...svgProps} />
@@ -690,7 +689,8 @@ export default function ArmstrongPlanPreview({
           <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12px] font-semibold text-white/75">
             <Legend dark lights={plan.lights.length} />
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

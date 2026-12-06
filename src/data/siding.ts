@@ -289,6 +289,16 @@ export function rowSegments(
   return segments.filter(([a, b]) => b - a > 1);
 }
 
+/** Участки стартовой планки по низу стены: исключаем только двери, выходящие на уровень пола. */
+export function startSegmentsMm(lengthMm: number, openings: FacadeOpening[]): [number, number][] {
+  return rowSegments(
+    lengthMm,
+    0,
+    0,
+    openings.filter((opening) => opening.kind === "door" && toMm(opening.y) === 0),
+  );
+}
+
 export interface SidingPiece {
   row: number;
   x0: number;
@@ -496,7 +506,10 @@ export function calcSiding(input: SidingInput) {
   const baseH = hLengthMm > 0 ? Math.ceil(hLengthMm / E.hProfile.length) : 0;
   const hPieces = withSpare(baseH);
 
-  const baseStart = Math.ceil(L / E.start.length);
+  const startSegments = startSegmentsMm(L, openings);
+  const startLengthMm = startSegments.reduce((sum, [start, end]) => sum + end - start, 0);
+  // Cut stock can be reused between separate runs on either side of a door.
+  const baseStart = Math.ceil(startLengthMm / E.start.length);
   const startPieces = withSpare(baseStart);
 
   const jambOpenings = openings.filter((o) => o.trim === "jamb");
@@ -558,7 +571,7 @@ export function calcSiding(input: SidingInput) {
       colorName: "Белый",
       size: E.start.size,
       qty: startPieces,
-      note: "по низу фасада",
+      note: startLengthMm < L ? "по низу фасада, без участков под дверями" : "по низу фасада",
     },
     {
       key: "h",
@@ -646,6 +659,8 @@ export function calcSiding(input: SidingInput) {
     cutLengthMm,
     seamLines,
     hLengthMm,
+    startSegments,
+    startLengthMm,
     facadeArea,
     openingsArea,
     netArea,

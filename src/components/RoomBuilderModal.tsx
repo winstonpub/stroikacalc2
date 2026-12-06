@@ -1,6 +1,7 @@
 /* ============================================================================
- * ФАЙЛ: src/components/RoomBuilderModal.tsx — Интерактивное окно построения помещения (Грильято)
- * ЗА ЧТО ОТВЕЧАЕТ: Открывается при выборе типа помещения «Построить» на странице «Грильято».
+ * ФАЙЛ: src/components/RoomBuilderModal.tsx — Интерактивное окно построения помещения / периметра фасада
+ * ЗА ЧТО ОТВЕЧАЕТ: Открывается при выборе типа помещения «Построить» на страницах «Грильято» и «Армстронг»,
+ *   а также при постройке периметра фасада на странице «Сайдинг» (в режиме orthogonalOnly — только углы 90°).
  *   Позволяет начертить замкнутый контур по сетке с шагом 1 м (с примагничиванием к сетке и
  *   проверкой пересечений). После замыкания контура план остаётся на экране и отображает все
  *   размеры стен: по клику любой размер можно изменить (остальные незафиксированные стороны
@@ -14,6 +15,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -41,6 +43,7 @@ import {
   edgeLength,
   fmtMeters,
   isSimplePolygon,
+  isOrthogonalPolygon,
   MAX_EDGE_M,
   MIN_EDGE_M,
   normalizeRoomPoints,
@@ -132,13 +135,20 @@ function isRightAngle(prev: RoomPoint, from: RoomPoint, to: RoomPoint): boolean 
 export function RoomContourMiniPreview({
   contour,
   compact = false,
+  edgeLabels = "length",
+  selectedEdge,
   onEdit,
 }: {
   contour: CustomRoomContour;
   compact?: boolean;
+  /** На плане сайдинга вместо длин показываются номера стен в порядке обхода периметра. */
+  edgeLabels?: "length" | "number";
+  selectedEdge?: number;
   onEdit: () => void;
 }) {
   const norm = useMemo(() => normalizeRoomPoints(contour.points), [contour.points]);
+  const gridId = `mini-room-grid-${useId()}`;
+  const numbered = edgeLabels === "number";
   const VW = 320;
   const VH = compact ? 112 : 144;
   const PAD = 22;
@@ -160,13 +170,20 @@ export function RoomContourMiniPreview({
       <button
         type="button"
         onClick={onEdit}
-        title="Открыть план помещения и изменить размеры или замки"
+        title={numbered ? "Изменить периметр фасада" : "Открыть план помещения и изменить размеры или замки"}
+        aria-label={numbered ? "Открыть конструктор периметра фасада" : undefined}
         className="group relative block w-full cursor-pointer bg-white transition-colors hover:bg-[#fcfcf9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pro"
       >
-        <svg viewBox={`0 0 ${VW} ${VH}`} className="block w-full h-auto select-none" aria-hidden="true">
+        <svg
+          viewBox={`0 0 ${VW} ${VH}`}
+          className="block w-full h-auto select-none"
+          role={numbered ? "img" : undefined}
+          aria-label={numbered ? "Схема периметра с номерами стен" : undefined}
+          aria-hidden={numbered ? undefined : true}
+        >
           <defs>
             <pattern
-              id="mini-room-grid"
+              id={gridId}
               x={ox}
               y={oy}
               width={Math.max(8, scale)}
@@ -181,30 +198,32 @@ export function RoomContourMiniPreview({
               />
             </pattern>
           </defs>
-          <rect width={VW} height={VH} fill="url(#mini-room-grid)" />
+          <rect width={VW} height={VH} fill={`url(#${gridId})`} />
           <polygon points={polyStr} fill="rgba(255, 203, 5, 0.22)" stroke="#20282b" strokeWidth="2.4" strokeLinejoin="round" />
           {norm.points.map((a, i) => {
             const b = norm.points[(i + 1) % norm.points.length];
             const isLocked = Boolean(contour.lockedEdges[i]);
-            if (!isLocked) return null;
+            const active = numbered && selectedEdge === i;
+            if (!isLocked && !active) return null;
             return (
               <line
                 key={`lk-${i}`}
+                data-selected-wall={active ? i + 1 : undefined}
                 x1={ox + a.x * scale}
                 y1={oy + a.y * scale}
                 x2={ox + b.x * scale}
                 y2={oy + b.y * scale}
-                stroke="#d97706"
-                strokeWidth="3.2"
+                stroke={active ? "#e0a800" : "#d97706"}
+                strokeWidth={active ? 4 : 3.2}
                 strokeLinecap="round"
               />
             );
           })}
-          {norm.points.length <= 10 &&
+          {(numbered || norm.points.length <= 10) &&
             norm.points.map((a, i) => {
               const b = norm.points[(i + 1) % norm.points.length];
               const lenPx = Math.hypot((b.x - a.x) * scale, (b.y - a.y) * scale);
-              if (lenPx < 30) return null;
+              if (!numbered && lenPx < 30) return null;
               const nrm = outwardEdgeNormal(norm.points, i);
               const mx = ox + ((a.x + b.x) / 2) * scale + nrm.x * 11;
               const my = oy + ((a.y + b.y) / 2) * scale + nrm.y * 11;
@@ -212,14 +231,19 @@ export function RoomContourMiniPreview({
               return (
                 <text
                   key={`lb-${i}`}
+                  data-wall-number={numbered ? i + 1 : undefined}
                   x={mx}
                   y={my + 3}
                   textAnchor="middle"
-                  fontSize="9"
+                  fontSize={numbered ? 10 : 9}
                   fontWeight="800"
-                  fill={isLocked ? "#b45309" : "#3b4245"}
+                  fill={numbered && selectedEdge === i ? "#9a6700" : isLocked ? "#b45309" : "#3b4245"}
+                  stroke={numbered ? "#ffffff" : undefined}
+                  strokeWidth={numbered ? 3 : undefined}
+                  strokeLinejoin={numbered ? "round" : undefined}
+                  paintOrder={numbered ? "stroke" : undefined}
                 >
-                  {fmtMeters(norm.edgeLengths[i])}
+                  {numbered ? i + 1 : fmtMeters(norm.edgeLengths[i])}
                 </text>
               );
             })}
@@ -234,7 +258,9 @@ export function RoomContourMiniPreview({
 
       <div className={cn("flex flex-wrap items-center justify-between gap-2 border-t border-line", compact ? "px-2.5 py-1.5" : "px-3 py-2")}>
         <div className="text-[11px] font-semibold text-graphite/60 tabular">
-          {norm.points.length} стен · {fmtMeters(norm.bounds.width)} × {fmtMeters(norm.bounds.height)} м
+          {numbered
+            ? `Стены: ${norm.points.length}`
+            : <>{norm.points.length} стен · {fmtMeters(norm.bounds.width)} × {fmtMeters(norm.bounds.height)} м</>}
         </div>
         <div className="flex items-center gap-1.5">
           <button
@@ -243,7 +269,7 @@ export function RoomContourMiniPreview({
             className="inline-flex h-7 items-center gap-1 rounded-lg bg-graphite px-2.5 text-[11px] font-extrabold text-white transition-colors hover:bg-graphite/90"
           >
             <PenTool size={11} strokeWidth={2.5} className="text-pro" />
-            Размеры и план
+            {numbered ? "Изменить периметр" : "Размеры и план"}
           </button>
         </div>
       </div>
@@ -256,12 +282,21 @@ export default function RoomBuilderModal({
   open,
   initialContour,
   startFresh = false,
+  orthogonalOnly = false,
+  title,
+  applyLabel,
   onApply,
   onClose,
 }: {
   open: boolean;
   initialContour: CustomRoomContour | null;
   startFresh?: boolean;
+  /** Периметр фасада: каждый следующий отрезок идёт строго по горизонтали или вертикали. */
+  orthogonalOnly?: boolean;
+  /** Заголовок окна. По умолчанию «Построение помещения». */
+  title?: string;
+  /** Подпись кнопки сохранения. По умолчанию «Применить к расчёту». */
+  applyLabel?: string;
   onApply: (contour: CustomRoomContour) => void;
   onClose: () => void;
 }) {
@@ -402,6 +437,17 @@ export default function RoomBuilderModal({
     [snapEnabled, snapStep],
   );
 
+  /** В режиме периметра каждый отрезок идёт от предыдущего угла строго по горизонтали или вертикали. */
+  const orthogonalPoint = useCallback(
+    (from: RoomPoint | null, raw: RoomPoint): RoomPoint => {
+      if (!orthogonalOnly || !from) return raw;
+      return Math.abs(raw.x - from.x) >= Math.abs(raw.y - from.y)
+        ? { x: raw.x, y: from.y }
+        : { x: from.x, y: raw.y };
+    },
+    [orthogonalOnly],
+  );
+
   const pushHistory = useCallback(() => {
     setHistory((prev) => [
       ...prev.slice(-29),
@@ -436,6 +482,10 @@ export default function RoomBuilderModal({
       showToast("error", "Контур должен иметь не менее 3 сторон длиной от 0,2 м без самопересечений.");
       return;
     }
+    if (orthogonalOnly && !isOrthogonalPolygon(simplified)) {
+      showToast("error", "В этом конструкторе все стены должны быть под углом 90°. Поставьте последнюю точку на одной линии с первой.");
+      return;
+    }
     pushHistory();
     setPoints(simplified);
     setLockedEdges(simplified.map(() => false));
@@ -444,7 +494,7 @@ export default function RoomBuilderModal({
     setEditingEdge(null);
     setCam(fitCameraToPoints(simplified, stageSize.w, stageSize.h));
     showToast("ok", "Контур построен! Нажмите на любой размер для изменения или на замок для фиксации.");
-  }, [closed, points, pushHistory, showToast, stageSize.w, stageSize.h]);
+  }, [closed, orthogonalOnly, points, pushHistory, showToast, stageSize.w, stageSize.h]);
 
   const startClear = useCallback(() => {
     if (points.length > 0) pushHistory();
@@ -515,10 +565,14 @@ export default function RoomBuilderModal({
   // Определяем, примагничен ли курсор к первой точке для замыкания контура
   const hoveringCloseTarget = useMemo(() => {
     if (closed || points.length < 3 || !hoverWorld) return false;
-    const sFirst = worldToScreen(points[0]);
+    const first = points[0];
+    const last = points[points.length - 1];
+    /* Замыкающая стена тоже должна быть прямой: последняя точка совпадает по X или Y с первой. */
+    if (orthogonalOnly && Math.abs(last.x - first.x) > 1e-6 && Math.abs(last.y - first.y) > 1e-6) return false;
+    const sFirst = worldToScreen(first);
     const sCur = worldToScreen(hoverWorld);
     return Math.hypot(sFirst.x - sCur.x, sFirst.y - sCur.y) <= 22;
-  }, [closed, points, hoverWorld, worldToScreen]);
+  }, [closed, orthogonalOnly, points, hoverWorld, worldToScreen]);
 
   const activePreviewPoint = useMemo(() => {
     if (closed || !hoverWorld) return null;
@@ -568,7 +622,7 @@ export default function RoomBuilderModal({
       }
     }
 
-    const pt = snapPoint(raw);
+    const pt = orthogonalPoint(points[points.length - 1] ?? null, snapPoint(raw));
     if (points.length >= 3 && edgeLength(pt, points[0]) < 0.02) {
       closeContour();
       return;
@@ -622,7 +676,7 @@ export default function RoomBuilderModal({
           return;
         }
       }
-      setHoverWorld(snapPoint(raw));
+      setHoverWorld(orthogonalPoint(points[points.length - 1] ?? null, snapPoint(raw)));
     }
   };
 
@@ -643,6 +697,10 @@ export default function RoomBuilderModal({
   const handleVertexPointerDown = (idx: number, e: ReactPointerEvent<SVGCircleElement>) => {
     if (!closed || e.button !== 0) return;
     e.stopPropagation();
+    if (orthogonalOnly) {
+      showToast("info", "В режиме 90° углы не перетаскиваются: нажмите на размер стены, чтобы изменить его.");
+      return;
+    }
     const n = points.length;
     const prevEdge = (idx - 1 + n) % n;
     if (lockedEdges[prevEdge] || lockedEdges[idx]) {
@@ -829,6 +887,10 @@ export default function RoomBuilderModal({
 
   const handleApply = () => {
     if (!closed || !metrics?.valid) return;
+    if (orthogonalOnly && !isOrthogonalPolygon(points)) {
+      showToast("error", "Периметр должен состоять только из прямых стен под углом 90°.");
+      return;
+    }
     onApply({
       points: points.map((p) => ({ x: roundMm(p.x), y: roundMm(p.y) })),
       lockedEdges: points.map((_, i) => Boolean(lockedEdges[i])),
@@ -866,12 +928,14 @@ export default function RoomBuilderModal({
             </span>
             <div>
               <h3 className="text-[15.5px] font-black leading-tight sm:text-[17px]">
-                Построение помещения
+                {title ?? "Построение помещения"}
               </h3>
               <p className="text-[11.5px] font-medium text-white/60">
                 {closed
                   ? "Нажмите на любой размер для правки · значок замка фиксирует сторону"
-                  : "Сетка 1 м · ставьте углы по порядку и нажмите на первую точку для замыкания"}
+                  : orthogonalOnly
+                    ? "Только прямые углы 90° · ставьте углы по порядку и нажмите на первую точку для замыкания"
+                    : "Сетка 1 м · ставьте углы по порядку и нажмите на первую точку для замыкания"}
               </p>
             </div>
           </div>
@@ -1223,7 +1287,7 @@ export default function RoomBuilderModal({
                 {points.map((p, i) => {
                   const s = worldToScreen(p);
                   const n = points.length;
-                  const vertexLocked = Boolean(lockedEdges[i] || lockedEdges[(i - 1 + n) % n]);
+                  const vertexLocked = Boolean(lockedEdges[i] || lockedEdges[(i - 1 + n) % n]) || orthogonalOnly;
                   return (
                     <circle
                       key={`v-${i}`}
@@ -1237,9 +1301,11 @@ export default function RoomBuilderModal({
                       onPointerDown={(e) => handleVertexPointerDown(i, e)}
                     >
                       <title>
-                        {vertexLocked
-                          ? "Угол рядом с зафиксированной стеной"
-                          : "Потяните, чтобы сдвинуть угол по сетке"}
+                        {orthogonalOnly
+                          ? "В режиме 90° углы не перетаскиваются — измените длину нажатием на размер"
+                          : vertexLocked
+                            ? "Угол рядом с зафиксированной стеной"
+                            : "Потяните, чтобы сдвинуть угол по сетке"}
                       </title>
                     </circle>
                   );
@@ -1590,7 +1656,7 @@ export default function RoomBuilderModal({
               className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-pro px-5 text-[13px] font-extrabold text-graphite transition-colors hover:bg-pro-soft disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Check size={15} strokeWidth={2.8} />
-              Применить к расчёту
+              {applyLabel ?? "Применить к расчёту"}
             </button>
           </div>
         </div>

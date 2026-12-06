@@ -10,7 +10,8 @@
  *   — несущие 3,7 м идут с шагом 1,2 м, евро-подвесы — на линиях несущих (шаг ≤ 1,2 м),
  *     пристенный угол 19×19 — по периметру;
  *   — три режима осмотра («Из угла», «По центру», «Снаружи»), масштаб «1x»/«0.5x»,
- *     полноэкранный режим, цвет стен и покрытие/цвет пола — те же, что в Грильято.
+ *     полноэкранный режим, отделка и цвет стен, покрытие/цвет пола — те же, что в Грильято
+ *     (рисунок отделки стен строит общий модуль src/components/WallFinish3D.ts).
  * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Параметры помещения и длина подвеса — из input; контур, сетка
  *   модулей, несущие, поперечные, подвесы — из plan (src/data/armstrongPlan.ts).
  * КАК ИЗМЕНИТЬ: Сечение профиля и толщина плиты — константы ARMSTRONG_*_MM в src/data/armstrongPlan.ts;
@@ -18,11 +19,13 @@
  * ========================================================================= */
 
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { Box, Compass, Eye, Maximize2, Play, RotateCw, ScanEye, Square, X } from "lucide-react";
 import {
   DEFAULT_GRILYATO_FLOOR_COLOR,
   DEFAULT_GRILYATO_FLOOR_TYPE,
   DEFAULT_GRILYATO_WALL_COLOR,
+  DEFAULT_GRILYATO_WALL_TYPE,
   getGrilyatoFloorColor,
   getGrilyatoWallColor,
   type CalcInput,
@@ -30,6 +33,7 @@ import {
   type Grilyato3DZoom,
   type GrilyatoFloorType,
   type GrilyatoPlanLayout,
+  type GrilyatoWallType,
 } from "../data/grilyato";
 import {
   ARMSTRONG_ANGLE_HEIGHT_MM,
@@ -55,7 +59,9 @@ import {
   type RoomPoint,
   type VisibleWallSpan,
 } from "../data/roomPolygon";
-import { getArmstrongTile, isPerforatedArmstrongTile } from "../data/armstrong";
+import { isPerforatedArmstrongTile } from "../data/armstrong";
+import { LuminaireDefs, LUMINAIRE_INSET_M } from "./Luminaire3D";
+import { buildWallFinish, wallFinishScale } from "./WallFinish3D";
 import { loadGrilyato3DZoom, saveGrilyato3DZoom } from "../utils/calcStorage";
 import { cn } from "../utils/cn";
 
@@ -97,6 +103,8 @@ const PALETTE = {
 };
 PALETTE.crossFlange = PALETTE.crossFlange.toLowerCase();
 const HANGER_COLOR = "#8f98a0";
+/** Цвет контура рамки корпуса светильника 600×600. */
+const LIGHT_EDGE = "#b0b8c2";
 
 const VIEW_MODES: { id: Grilyato3DViewMode; label: string; hint: string; Icon: typeof ScanEye }[] = [
   { id: "corner", label: "Из угла", hint: "камера в углу помещения", Icon: ScanEye },
@@ -194,7 +202,22 @@ function clipSegNear(a: V3, b: V3): [V3, V3] | null {
 /** Примитив отрисовки в строгом порядке художника.
  *  Поле pattern: "perfo" — залить полигон экранным узором перфорации вместо сплошного цвета. */
 export type ArmstrongPrimitive =
-  | { kind: "poly"; cam: V3[]; fill: string; stroke?: string; strokeWidth?: number; pattern?: "perfo"; tag?: "wall" | "floor" | "slab" | "tile" | "profile" | "angle" | "shadow" | "plenum" }
+  | { kind: "poly"; cam: V3[]; fill: string; stroke?: string; strokeWidth?: number; pattern?: "perfo"; tag?: "wall" | "floor" | "slab" | "tile" | "light" | "profile" | "angle" | "shadow" | "plenum" }
+  | {
+      kind: "path";
+      /** Несколько замкнутых контуров одного примитива: фрагменты светильника в невыпуклой комнате
+       *  (рисуются одним <path>, поэтому градиент и ореол свечения общие — швов и диагоналей нет)
+       *  и рисунок отделки стен (швы кирпича, щиты бетона, полосы обоев). */
+      subs: V3[][];
+      fill: string;
+      stroke?: string;
+      strokeWidth?: number;
+      pattern?: "light";
+      glow?: boolean;
+      /** Экранный якорь градиента свечения (общий для всех контуров светильника). */
+      grad?: { cx: number; cy: number; r: number };
+      tag?: "light" | "wallFinish";
+    }
   | { kind: "line"; a: V3; b: V3; color: string; width: number; tag?: "wallEdge" | "floorSeam" | "hanger" | "tileSeam" };
 
 export interface ArmstrongScene {
@@ -426,9 +449,23 @@ interface FloorSeam2D {
   minPx: number;
   maxPx: number;
 }
-/** Светильник 600×600: занимает ячейку вместо плиты. */
+/** Светильник 600×600: непрозрачный корпус и внутренний светящийся рассеиватель вместо плиты.
+ *  Фрагменты body/diffusers — куски одной ячейки, обрезанные видимостью в невыпуклой комнате;
+ *  на экране они объединяются в один примитив, поэтому выглядят цельным светильником. */
 interface LightQuad2D {
-  pts: RoomPoint[];
+  /** Идентификатор ячейки — группирует фрагменты одного светильника. */
+  cell: string;
+  /** Границы полной ячейки 600×600 (для контура рамки, обрезанного по видимости). */
+  rect: { x0: number; z0: number; x1: number; z1: number };
+  /** Центр ячейки в мире и её радиус — якорь непрерывного градиента свечения. */
+  ax: number;
+  az: number;
+  ar: number;
+  /** Видимые фрагменты корпуса (внешняя граница ячейки). */
+  body: RoomPoint[][];
+  /** Видимые фрагменты светящегося рассеивателя (внутренний контур с отступом). */
+  diffusers: RoomPoint[][];
+  /** Смещение по высоте при анимации укладки (0 — на своём месте). */
   lift: number;
 }
 interface RegionData {
@@ -596,10 +633,25 @@ function splitRegionByWall(region: RegionData, origin: RoomPoint, normalAwayFrom
     }
   }
   for (const lt of region.lights) {
-    const bp = clipConvexHalfPlane(lt.pts, origin, normalAwayFromCam);
-    if (bp.length >= 3) back.lights.push({ pts: bp, lift: lt.lift });
-    const fp = clipConvexHalfPlane(lt.pts, origin, toward);
-    if (fp.length >= 3) front.lights.push({ pts: fp, lift: lt.lift });
+    const cut = (frags: RoomPoint[][], n: RoomPoint): { back: RoomPoint[][]; front: RoomPoint[][] } => {
+      const b: RoomPoint[][] = [];
+      const f: RoomPoint[][] = [];
+      for (const frag of frags) {
+        const bp = clipConvexHalfPlane(frag, origin, n);
+        if (bp.length >= 3) b.push(bp);
+        const fp = clipConvexHalfPlane(frag, origin, { x: -n.x, y: -n.y });
+        if (fp.length >= 3) f.push(fp);
+      }
+      return { back: b, front: f };
+    };
+    const bodySplit = cut(lt.body, normalAwayFromCam);
+    const diffSplit = cut(lt.diffusers, normalAwayFromCam);
+    if (bodySplit.back.length > 0 || diffSplit.back.length > 0) {
+      back.lights.push({ ...lt, body: bodySplit.back, diffusers: diffSplit.back });
+    }
+    if (bodySplit.front.length > 0 || diffSplit.front.length > 0) {
+      front.lights.push({ ...lt, body: bodySplit.front, diffusers: diffSplit.front });
+    }
   }
   return { back, onPlane, front };
 }
@@ -642,7 +694,7 @@ export function buildArmstrongScene(
   pitch: number,
   viewMode: Grilyato3DViewMode = "corner",
   zoom: Grilyato3DZoom = "1x",
-  style: { wallColorId?: string; floorType?: GrilyatoFloorType; floorColorId?: string; wheelZoom?: number; tileId?: string } = {},
+  style: { wallType?: GrilyatoWallType; wallColorId?: string; floorType?: GrilyatoFloorType; floorColorId?: string; wheelZoom?: number; tileId?: string } = {},
   anim?: ArmstrongBuildAnimState | null,
 ): ArmstrongScene {
   /* Перфорированная плита: нижние грани плит заливаются узором отверстий. */
@@ -663,6 +715,8 @@ export function buildArmstrongScene(
   const tileBotY = flangeBotY + 0.002;
 
   const wallHex = getGrilyatoWallColor(style.wallColorId ?? DEFAULT_GRILYATO_WALL_COLOR).hex;
+  /* Отделка стен: кирпич, бетон, обои или краска (блок «Стены» в калькуляторе) — как на странице «Грильято». */
+  const wallType: GrilyatoWallType = style.wallType ?? DEFAULT_GRILYATO_WALL_TYPE;
   const floorType: GrilyatoFloorType = style.floorType ?? DEFAULT_GRILYATO_FLOOR_TYPE;
   const floorHex = getGrilyatoFloorColor(style.floorColorId ?? DEFAULT_GRILYATO_FLOOR_COLOR).hex;
   const isCustom = Boolean(plan.polygonMm && plan.polygonMm.length >= 3);
@@ -877,35 +931,34 @@ export function buildArmstrongScene(
   }
   if (isAnimating && tilesProg < 0.85) openRimWalls.length = 0;
 
-  /* 4. Подвесы */
+  /* 4. Подвесы (только на линиях несущих 3,7 м; для светильников Армстронг отдельные подвесы не учитываются) */
   const hangers: RoomPoint[] = [];
   const hangStride = Math.max(1, Math.ceil(plan.hangers.length / 260));
-  const hangerDrop = (idx: number): number => {
-    if (!isAnimating || mainProg <= 0) return 1;
-    return easeOutCubic(clamp(staggerItemProgress(mainProg, idx, Math.min(plan.hangers.length, 24), 0.6) / 0.48, 0, 1));
-  };
   const hangerMeta: { pt: RoomPoint; drop: number }[] = [];
-  for (let i = 0; i < plan.hangers.length; i += hangStride) {
-    const h = plan.hangers[i];
-    const pt = { x: h.xMm / 1000, y: h.yMm / 1000 };
-    if (vis2D && !pointInPolygon(pt.x, pt.y, clipPoly)) continue;
-    hangerMeta.push({ pt, drop: hangerDrop(i) });
-  }
-  /* Светильники 600×600 подвешиваются на 4 подвеса по углам (как на плане). */
-  for (const lt of plan.lights ?? []) {
-    const x1 = lt.xMm / 1000;
-    const z1 = lt.yMm / 1000;
-    const x2 = (lt.xMm + lt.wMm) / 1000;
-    const z2 = (lt.yMm + lt.hMm) / 1000;
-    const corners: RoomPoint[] = [
-      { x: x1 + 0.045, y: z1 + 0.045 },
-      { x: x2 - 0.045, y: z1 + 0.045 },
-      { x: x2 - 0.045, y: z2 - 0.045 },
-      { x: x1 + 0.045, y: z2 - 0.045 },
-    ];
-    for (const pt of corners) {
+  if (!isAnimating || mainProg > 0) {
+    const horizontal = plan.options.railDirection === "length";
+    const lineKeys = isAnimating
+      ? Array.from(
+          new Set([
+            ...plan.g24Segments.map((s) => (horizontal ? s.y1Mm : s.x1Mm)),
+            ...plan.hangers.map((h) => (horizontal ? h.yMm : h.xMm)),
+          ]),
+        ).sort((a, b) => a - b)
+      : [];
+    const lineRank = new Map(lineKeys.map((k, idx) => [k, idx] as const));
+    const nLines = Math.max(1, lineKeys.length);
+    for (let i = 0; i < plan.hangers.length; i += hangStride) {
+      const h = plan.hangers[i];
+      const pt = { x: h.xMm / 1000, y: h.yMm / 1000 };
       if (vis2D && !pointInPolygon(pt.x, pt.y, clipPoly)) continue;
-      hangerMeta.push({ pt, drop: 1 });
+      let drop = 1;
+      if (isAnimating) {
+        const lIdx = lineRank.get(horizontal ? h.yMm : h.xMm) ?? 0;
+        const lineU = staggerItemProgress(mainProg, lIdx, nLines, 0.55);
+        if (lineU <= 0.01) continue;
+        drop = easeOutCubic(clamp(lineU / 0.48, 0, 1));
+      }
+      hangerMeta.push({ pt, drop });
     }
   }
   for (const hm of hangerMeta) hangers.push(hm.pt);
@@ -1003,11 +1056,59 @@ export function buildArmstrongScene(
         { x: x0, y: z1 },
       ];
       const lift = isAnimating ? -(1 - easeOutCubic(u)) * 0.24 : 0;
-      /* В ячейке, где на плане стоит светильник, плита не кладётся — рисуется светящаяся панель. */
+      /* В ячейке, где на плане стоит светильник, плита не кладётся — рисуется непрозрачный корпус со светящимся рассеивателем. */
       const isLight = lightKeySet.has(`${c}:${r}`);
+      const inset = LUMINAIRE_INSET_M;
+      const innerRect: RoomPoint[] = [
+        { x: x0 + inset, y: z0 + inset },
+        { x: x1 - inset, y: z0 + inset },
+        { x: x1 - inset, y: z1 - inset },
+        { x: x0 + inset, y: z1 - inset },
+      ];
+      if (isLight) {
+        /* Все фрагменты ячейки собираются в ОДИН светильник: на экране они рисуются
+           одним <path> с общим градиентом и общим ореолом — швов и диагоналей нет. */
+        const body: RoomPoint[][] = [];
+        const diffusers: RoomPoint[][] = [];
+        if (!needClip) {
+          body.push(pts);
+          diffusers.push(innerRect);
+        } else if (clipConvex) {
+          let cur = pts;
+          let innerCur = innerRect;
+          for (let i = 0; i < clipPoly.length; i++) {
+            const a = clipPoly[i];
+            const nrm = outwardEdgeNormal(clipPoly, i);
+            const inward = { x: -nrm.x, y: -nrm.y };
+            cur = clipConvexHalfPlane(cur, a, inward);
+            if (cur.length < 3) break;
+            if (innerCur.length >= 3) innerCur = clipConvexHalfPlane(innerCur, a, inward);
+          }
+          if (cur.length < 3) continue;
+          body.push(cur);
+          if (innerCur.length >= 3) diffusers.push(innerCur);
+        } else {
+          body.push(...clipRectToTris(x0, z0, x1, z1, floorTris));
+          diffusers.push(...clipRectToTris(x0 + inset, z0 + inset, x1 - inset, z1 - inset, floorTris));
+          /* Швы сетки для ячейки светильника не нужны: у неё нет плиты, а контур рамки
+             рисуется вместе со светильником (после всех швов — иначе линия легла бы
+             поверх светильника из соседнего листа BSP-разбиения). */
+        }
+        if (body.length === 0) continue;
+        lights.push({
+          cell: `${c}:${r}`,
+          rect: { x0, z0, x1, z1 },
+          ax: (x0 + x1) / 2,
+          az: (z0 + z1) / 2,
+          ar: Math.hypot(x1 - x0, z1 - z0) / 2,
+          body,
+          diffusers,
+          lift,
+        });
+        continue;
+      }
       if (!needClip) {
-        if (isLight) lights.push({ pts, lift });
-        else tiles.push({ pts, lift, edged: true });
+        tiles.push({ pts, lift, edged: true });
       } else if (clipConvex) {
         let cur = pts;
         for (let i = 0; i < clipPoly.length; i++) {
@@ -1017,17 +1118,13 @@ export function buildArmstrongScene(
           if (cur.length < 3) break;
         }
         if (cur.length < 3) continue;
-        if (isLight) lights.push({ pts: cur, lift });
-        else tiles.push({ pts: cur, lift, edged: true });
+        tiles.push({ pts: cur, lift, edged: true });
       } else {
         /* Невыпуклая область видимости/комната: точные фрагменты по треугольникам,
          * швы сетки 600×600 дорисуем отдельными линиями ниже. */
         const frags = clipRectToTris(x0, z0, x1, z1, floorTris);
         if (frags.length === 0) continue;
-        for (const fpts of frags) {
-          if (isLight) lights.push({ pts: fpts, lift });
-          else tiles.push({ pts: fpts, lift, edged: false });
-        }
+        for (const fpts of frags) tiles.push({ pts: fpts, lift, edged: false });
         seamRects.push({ x0, z0, x1, z1, lift });
       }
     }
@@ -1059,11 +1156,52 @@ export function buildArmstrongScene(
     if (clipped.length < 3) return;
     items.push({ kind: "poly", cam: clipped, fill, stroke: opts?.stroke ?? fill, strokeWidth: opts?.strokeWidth ?? 0.65, pattern: opts?.pattern, tag: opts?.tag });
   };
+  /** Несколько контуров одним примитивом: градиент и ореол свечения общие, поэтому швов нет. */
+  const emitPath = (subs: RoomPoint[][], y: number, fill: string, opts?: { stroke?: string; strokeWidth?: number; pattern?: "light"; glow?: boolean; grad?: { cx: number; cy: number; r: number }; tag?: "light" }) => {
+    const clippedSubs: V3[][] = [];
+    for (const sub of subs) {
+      const clipped = clipPolyNear(sub.map((p) => toCam([p.x, y, p.y], cam)));
+      if (clipped.length >= 3) clippedSubs.push(clipped);
+    }
+    if (clippedSubs.length === 0) return;
+    items.push({ kind: "path", subs: clippedSubs, fill, stroke: opts?.stroke, strokeWidth: opts?.strokeWidth, pattern: opts?.pattern, glow: opts?.glow, grad: opts?.grad, tag: opts?.tag });
+  };
   const emitLine = (a: V3, b: V3, color: string, wM: number, opts?: { minPx?: number; maxPx?: number; tag?: "wallEdge" | "floorSeam" | "hanger" | "tileSeam" }) => {
     const seg = clipSegNear(toCam(a, cam), toCam(b, cam));
     if (!seg) return;
     const avgZ = Math.max(NEAR, (seg[0][2] + seg[1][2]) / 2);
     items.push({ kind: "line", a: seg[0], b: seg[1], color, width: clamp((wM * K) / avgZ, opts?.minPx ?? 0.45, opts?.maxPx ?? 6), tag: opts?.tag });
+  };
+
+  /* Отделка стен (кирпич / бетон / обои): масштаб рисунка зависит только от размеров помещения,
+     поэтому при вращении камеры рисунок не меняется. */
+  const wallFinishK = wallFinishScale(wallType, totalPerimM, ceilTopY);
+
+  /** Слой рисунка отделки стены: много мелких контуров одним примитивом. Контуры, которые целиком
+   *  ушли далеко за кадр, не рисуются — сцена остаётся лёгкой при вращении. */
+  const emitWallFinish = (subs: V3[][], fill: string) => {
+    const kept: V3[][] = [];
+    for (const sub of subs) {
+      const clipped = clipPolyNear(sub.map((q) => toCam(q, cam)));
+      if (clipped.length < 3) continue;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const q of clipped) {
+        const px = VIEW_W / 2 + (K * q[0]) / q[2];
+        const py = VIEW_H / 2 - (K * q[1]) / q[2];
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+      /* Запас в целый кадр с каждой стороны: на широких экранах 3D-вид показывает поля за рамкой кадра. */
+      if (maxX < -VIEW_W || minX > VIEW_W * 2 || maxY < -VIEW_H || minY > VIEW_H * 2) continue;
+      kept.push(clipped);
+    }
+    if (kept.length === 0) return;
+    items.push({ kind: "path", subs: kept, fill, tag: "wallFinish" });
   };
 
   const emitOpaqueWall = (w: VisibleWallSpan) => {
@@ -1073,6 +1211,26 @@ export function buildArmstrongScene(
     const plenumEdge = scaleHex(PALETTE.plenumWall, 0.78);
     emitPoly([[a.x, ceilTopY, a.y], [b.x, ceilTopY, b.y], [b.x, slabY, b.y], [a.x, slabY, a.y]], PALETTE.plenumWall, { stroke: PALETTE.plenumWall, strokeWidth: 0.9, tag: "plenum" });
     emitPoly([[a.x, 0, a.y], [b.x, 0, b.y], [b.x, ceilTopY, b.y], [a.x, ceilTopY, a.y]], fill, { stroke: fill, strokeWidth: 0.9, tag: "wall" });
+    /* Отделка стены (кирпич / бетон / обои). Рисунок считается от начала всей стены, поэтому совпадает
+       на всех её видимых кусках; он лежит точно на стене и перекрывается всем, что нарисовано ближе. */
+    if (wallType !== "paint") {
+      const wa = poly[w.wallIdx];
+      const wb = poly[(w.wallIdx + 1) % poly.length];
+      const wl = wa && wb ? Math.hypot(wb.x - wa.x, wb.y - wa.y) : 0;
+      if (wl > 1e-6) {
+        const dx = (wb.x - wa.x) / wl;
+        const dz = (wb.y - wa.y) / wl;
+        const sA = (a.x - wa.x) * dx + (a.y - wa.y) * dz;
+        const sB = (b.x - wa.x) * dx + (b.y - wa.y) * dz;
+        const layers = buildWallFinish(wallType, fill, Math.min(sA, sB), Math.max(sA, sB), ceilTopY, wallFinishK);
+        for (const layer of layers) {
+          emitWallFinish(
+            layer.polys.map((pl) => pl.map((q): V3 => [wa.x + dx * q.s, q.y, wa.y + dz * q.s])),
+            layer.fill,
+          );
+        }
+      }
+    }
     /* Пристенный угол 19×19 — на 1-м этапе анимации монтируется по периметру */
     let angleA: RoomPoint | null = a;
     let angleB: RoomPoint | null = b;
@@ -1117,18 +1275,11 @@ export function buildArmstrongScene(
     /* Покрытие и швы пола — только те, что попали в этот лист BSP (иначе пол просвечивает сквозь стены). */
     for (const patch of reg.floorPatches) emitPoly(patch.pts.map((p): V3 => [p.x, 0.001, p.y]), patch.fill, { stroke: patch.fill, strokeWidth: 0.35, tag: "floor" });
     for (const s of reg.floorSeams) emitLine([s.a.x, 0.002, s.a.y], [s.b.x, 0.002, s.b.y], s.color, s.wM, { minPx: s.minPx, maxPx: s.maxPx, tag: "floorSeam" });
-    /* Плита перекрытия — видна изнутри только пока плит ещё нет (анимация); в режиме «Снаружи»
-       открытый торец показывает низ плит, поэтому плиту перекрытия там не рисуем */
-    if (!(viewMode === "outside")) {
-      for (const fp of reg.floorTris) emitPoly(fp.map((p): V3 => [p.x, slabY, p.y]), PALETTE.slab, { stroke: PALETTE.slab, strokeWidth: 0.8, tag: "slab" });
-    } else if (isAnimating && tilesProg < 0.999) {
-      for (const fp of reg.floorTris) emitPoly(fp.map((p): V3 => [p.x, slabY, p.y]), PALETTE.slab, { stroke: PALETTE.slab, strokeWidth: 0.8, tag: "slab" });
-    }
-    /* Открытый запотолочный торец (режим «Снаружи»): тёмный срез запотолочного пространства
-       на месте скрытых стен. Рисуется ДО плит и каркаса: камера всегда ниже потолка, поэтому
-       плиты перекрывают этот срез, а не наоборот (иначе потолок «проваливается»). */
-    for (const [ra, rb] of reg.openRimWalls) {
-      emitPoly([[ra.x, ceilTopY, ra.y], [rb.x, ceilTopY, rb.y], [rb.x, slabY, rb.y], [ra.x, slabY, ra.y]], PALETTE.plenumWall, { stroke: PALETTE.plenumWall, strokeWidth: 0.6, tag: "plenum" });
+    /* Плита перекрытия на отметке slabY = H + plenumM (как в Grilyato3D: в режиме «Снаружи»
+       запотолочное пространство открыто со стороны скрытых стен, видны плита перекрытия,
+       задние запотолочные стены и вертикальные евро-подвесы) */
+    for (const fp of reg.floorTris) {
+      emitPoly(fp.map((p): V3 => [p.x, slabY, p.y]), PALETTE.slab, { stroke: PALETTE.slab, strokeWidth: 0.8, tag: "slab" });
     }
     /* Подвесы: от верха стенки несущей до плиты перекрытия */
     for (const hm of hangerMeta) {
@@ -1215,24 +1366,114 @@ export function buildArmstrongScene(
       else emitLine([s.start, y, s.pos], [s.end, y, s.pos], PALETTE.seam, 0.004, { minPx: 0.7, maxPx: 1.6, tag: "tileSeam" });
     }
 
-    /* Светильники 600×600: светящаяся панель вместо плиты (до полок профилей — рамка ляжет поверх). */
-    for (const lt of reg.lights) {
-      const yb = tileBotY + lt.lift;
-      emitPoly(lt.pts.map((p): V3 => [p.x, yb, p.y]), "#fffef7", { stroke: "#eab308", strokeWidth: 0.9, tag: "tile" });
-    }
-
     /* Полки 24 мм — нижняя плоскость Т-профиля, на 2 мм НИЖЕ плит (плиты лежат на полках):
        тонкая тень по контуру полки отделяет профиль от плит, сетка 600×600 читается снизу */
     flangeDraws.sort((u, v) => (Math.abs(v.yBot - u.yBot) > 0.002 ? v.yBot - u.yBot : v.dist - u.dist));
     for (const fd of flangeDraws) emitPoly(fd.pts, fd.fill, { stroke: PALETTE.mainFlangeSide, strokeWidth: 0.55, tag: "profile" });
 
-    /* Открытый торец потолка в режиме «Снаружи» — пристенный угол 19 мм и запотолочное пространство
-       до плиты перекрытия (тёмное, глубина = длине подвеса) */
+    /* Открытый наружный торец потолка в режиме «Снаружи» на месте скрытых стен (как в Grilyato3D) */
     for (const [ra, rb] of reg.openRimWalls) {
       const dx = rb.x - ra.x;
       const dz = rb.y - ra.y;
       const rimFill = Math.abs(dx) >= Math.abs(dz) ? PALETTE.crossFlangeSide : PALETTE.mainFlangeSide;
       emitPoly([[ra.x, flangeBotY - ANGLE_H_M, ra.y], [rb.x, flangeBotY - ANGLE_H_M, rb.y], [rb.x, ceilTopY, rb.y], [ra.x, ceilTopY, ra.y]], rimFill, { stroke: PALETTE.mainFlangeSide, strokeWidth: 0.55, tag: "profile" });
+    }
+
+    /* Светильники 600×600 — рисуются ПОСЛЕДНИМИ: непрозрачный корпус и светящийся рассеиватель
+       полностью перекрывают всё, что за ними (полки профилей, плиты, запотолочное пространство),
+       поэтому сквозь светильник не видно никаких полос и элементов каркаса.
+       Все фрагменты одной ячейки объединяются в один примитив (единый градиент и ореол). */
+    const lightDraws: { yBot: number; dist: number; lt: LightQuad2D }[] = [];
+    for (const lt of reg.lights) {
+      if (lt.body.length === 0 && lt.diffusers.length === 0) continue;
+      lightDraws.push({ yBot: tileBotY + lt.lift, dist: Math.hypot(camPos[0] - lt.ax, camPos[2] - lt.az), lt });
+    }
+    lightDraws.sort((u, v) => (Math.abs(v.yBot - u.yBot) > 0.002 ? v.yBot - u.yBot : v.dist - u.dist));
+    for (const ld of lightDraws) {
+      const { yBot: yb, lt } = ld;
+      const yt = yb + TILE_T_M;
+
+      /* Боковые стенки корпуса (видны при подъёме плиты в анимации и у открытого торца) */
+      for (const frag of lt.body) {
+        const n = frag.length;
+        if (n < 3) continue;
+        let cx = 0;
+        let cz = 0;
+        for (const p of frag) { cx += p.x; cz += p.y; }
+        cx /= n;
+        cz /= n;
+        for (let i = 0; i < n; i++) {
+          const a = frag[i];
+          const b = frag[(i + 1) % n];
+          const mx = (a.x + b.x) * 0.5;
+          const mz = (a.y + b.y) * 0.5;
+          const nx = mz - cz;
+          const nz = -(mx - cx);
+          const facingCam = (camPos[0] - mx) * nx + (camPos[2] - mz) * nz > 0;
+          if (!facingCam && Math.abs(lt.lift) < 0.001) continue;
+          emitPoly([[a.x, yb, a.y], [b.x, yb, b.y], [b.x, yt, b.y], [a.x, yt, a.y]], "#cfd5dc", { stroke: "#b8c0c8", strokeWidth: 0.35, tag: "light" });
+        }
+      }
+
+      /* Непрозрачный корпус светильника — одним примитивом (без обводки контуров,
+         чтобы у фрагментов не появлялось внутренних диагональных линий) */
+      if (lt.body.length > 0) emitPath(lt.body, yb, "#e5e9ef", { tag: "light" });
+
+      /* Контур рамки светильника — линии строго по границам СВОЕЙ ячейки (интервалы
+         видимости дополнительно ограничиваются диапазоном ячейки), поэтому рамка не
+         «вытягивается» через комнату и не ложится поверх соседних светильников. */
+      const edgeY = yb - 0.0002;
+      const borderOpts = { minPx: 0.9, maxPx: 2.2, tag: "tileSeam" as const };
+      const { x0: bx0, z0: bz0, x1: bx1, z1: bz1 } = lt.rect;
+      if (!needClip) {
+        emitLine([bx0, edgeY, bz0], [bx0, edgeY, bz1], LIGHT_EDGE, 0.005, borderOpts);
+        emitLine([bx1, edgeY, bz0], [bx1, edgeY, bz1], LIGHT_EDGE, 0.005, borderOpts);
+        emitLine([bx0, edgeY, bz0], [bx1, edgeY, bz0], LIGHT_EDGE, 0.005, borderOpts);
+        emitLine([bx0, edgeY, bz1], [bx1, edgeY, bz1], LIGHT_EDGE, 0.005, borderOpts);
+      } else {
+        const span = (a: number, b: number, lo: number, hi: number): [number, number] | null => {
+          const s = Math.max(a, lo);
+          const e = Math.min(b, hi);
+          return e - s > 0.005 ? [s, e] : null;
+        };
+        for (const [c0, c1] of clipVerticalLineToPolygon(bx0, clipPoly)) {
+          const seg = span(c0, c1, bz0, bz1);
+          if (seg) emitLine([bx0, edgeY, seg[0]], [bx0, edgeY, seg[1]], LIGHT_EDGE, 0.005, borderOpts);
+        }
+        for (const [c0, c1] of clipVerticalLineToPolygon(bx1, clipPoly)) {
+          const seg = span(c0, c1, bz0, bz1);
+          if (seg) emitLine([bx1, edgeY, seg[0]], [bx1, edgeY, seg[1]], LIGHT_EDGE, 0.005, borderOpts);
+        }
+        for (const [c0, c1] of clipHorizontalLineToPolygon(bz0, clipPoly)) {
+          const seg = span(c0, c1, bx0, bx1);
+          if (seg) emitLine([seg[0], edgeY, bz0], [seg[1], edgeY, bz0], LIGHT_EDGE, 0.005, borderOpts);
+        }
+        for (const [c0, c1] of clipHorizontalLineToPolygon(bz1, clipPoly)) {
+          const seg = span(c0, c1, bx0, bx1);
+          if (seg) emitLine([seg[0], edgeY, bz1], [seg[1], edgeY, bz1], LIGHT_EDGE, 0.005, borderOpts);
+        }
+      }
+
+      /* Светящийся рассеиватель — одним примитивом с общим градиентом и ореолом */
+      if (lt.diffusers.length > 0) {
+        const anchorCam = toCam([lt.ax, yb, lt.az], cam);
+        const anchorZ = Math.max(anchorCam[2], NEAR);
+        emitPath(
+          lt.diffusers,
+          yb - 0.0004,
+          "#fffbe0",
+          {
+            pattern: "light",
+            glow: true,
+            grad: {
+              cx: VIEW_W / 2 + (K * anchorCam[0]) / anchorZ,
+              cy: VIEW_H / 2 - (K * anchorCam[1]) / anchorZ,
+              r: Math.max(14, ((K * lt.ar) / anchorZ) * 1.3),
+            },
+            tag: "light",
+          },
+        );
+      }
     }
   };
 
@@ -1286,8 +1527,19 @@ function SceneCanvas({
   const sy = (p: V3) => scene.cy - (scene.K * p[1]) / p[2];
   const pt = (p: V3) => `${sx(p).toFixed(1)} ${sy(p).toFixed(1)}`;
   const isOutside = scene.viewMode === "outside";
-  /* Уникальный id узора перфорации: на странице одновременно два экземпляра сцены (карточка и полный экран). */
-  const perfoId = `a3d-perfo-${useId().replace(/:/g, "")}`;
+  /* Уникальные id узора перфорации и свечения светильника (карточка и полный экран). */
+  const uid = useId().replace(/:/g, "");
+  const perfoId = `a3d-perfo-${uid}`;
+  const lightGlowId = `a3d-light-glow-${uid}`;
+  /* Градиент свечения каждого светильника — в экранных координатах (userSpaceOnUse),
+     привязан к центру ячейки, поэтому непрерывен по всем фрагментам одного светильника. */
+  const lightGrads = scene.items
+    .map((item, i) => (item.kind === "path" && item.pattern === "light" && item.grad ? { ...item.grad, id: `a3d-lg-${uid}-${i}` } : null))
+    .filter((g): g is { cx: number; cy: number; r: number; id: string } => g !== null);
+  const lightGradFill = new Map<number, string>();
+  scene.items.forEach((item, i) => {
+    if (item.kind === "path" && item.pattern === "light" && item.grad) lightGradFill.set(i, `a3d-lg-${uid}-${i}`);
+  });
   return (
     <svg
       viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
@@ -1311,6 +1563,8 @@ function SceneCanvas({
           <stop offset="52%" stopColor="#f8f8f6" />
           <stop offset="100%" stopColor="#e5e3dc" />
         </linearGradient>
+        {/* Светильники 600×600: те же градиенты и ореол свечения, что и на странице «Грильято» */}
+        <LuminaireDefs grads={lightGrads} glowId={lightGlowId} />
         {/* Узор перфорации плиты: сетка мелких отверстий в шахматном порядке. Привязан к проекции
             начала координат потолка, чтобы точки не «плавали» по плитам при вращении камеры. */}
         <pattern id={perfoId} width="9" height="9" patternUnits="userSpaceOnUse" x={scene.perfoOX} y={scene.perfoOY}>
@@ -1320,13 +1574,40 @@ function SceneCanvas({
         </pattern>
       </defs>
       <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={isOutside ? "url(#a3d-bg-out)" : "url(#a3d-bg-in)"} />
-      {scene.items.map((item, i) =>
-        item.kind === "poly" ? (
-          <polygon key={`p-${i}`} points={item.cam.map(pt).join(" ")} fill={item.pattern === "perfo" ? `url(#${perfoId})` : item.fill} stroke={item.stroke ?? item.fill} strokeWidth={item.strokeWidth ?? 0.65} strokeLinejoin="round" />
-        ) : (
+      {scene.items.map((item, i) => {
+        if (item.kind === "poly") {
+          return (
+            <polygon
+              key={`p-${i}`}
+              points={item.cam.map(pt).join(" ")}
+              fill={item.pattern === "perfo" ? `url(#${perfoId})` : item.fill}
+              fillOpacity={1}
+              stroke={item.stroke ?? item.fill}
+              strokeWidth={item.strokeWidth ?? 0.65}
+              strokeLinejoin="round"
+            />
+          );
+        }
+        if (item.kind === "path") {
+          const gradId = lightGradFill.get(i);
+          return (
+            <path
+              key={`pa-${i}`}
+              d={item.subs.map((sub) => `M ${sub.map(pt).join(" L ")} Z`).join(" ")}
+              fill={gradId ? `url(#${gradId})` : item.fill}
+              fillRule="nonzero"
+              fillOpacity={1}
+              stroke={item.stroke}
+              strokeWidth={item.strokeWidth}
+              strokeLinejoin="round"
+              filter={item.glow ? `url(#${lightGlowId})` : undefined}
+            />
+          );
+        }
+        return (
           <line key={`l-${i}`} x1={sx(item.a).toFixed(1)} y1={sy(item.a).toFixed(1)} x2={sx(item.b).toFixed(1)} y2={sy(item.b).toFixed(1)} stroke={item.color} strokeWidth={item.width.toFixed(2)} strokeLinecap="butt" />
-        ),
-      )}
+        );
+      })}
     </svg>
   );
 }
@@ -1337,6 +1618,7 @@ export default function Armstrong3DPreview({
   plan,
   viewMode: controlledViewMode,
   onChangeViewMode,
+  wallType = DEFAULT_GRILYATO_WALL_TYPE,
   wallColorId = DEFAULT_GRILYATO_WALL_COLOR,
   floorType = DEFAULT_GRILYATO_FLOOR_TYPE,
   floorColorId = DEFAULT_GRILYATO_FLOOR_COLOR,
@@ -1347,6 +1629,8 @@ export default function Armstrong3DPreview({
   plan: GrilyatoPlanLayout;
   viewMode?: Grilyato3DViewMode;
   onChangeViewMode?: (mode: Grilyato3DViewMode) => void;
+  /** Отделка стен: кирпич, бетон, обои или краска. */
+  wallType?: GrilyatoWallType;
   wallColorId?: string;
   floorType?: GrilyatoFloorType;
   floorColorId?: string;
@@ -1446,8 +1730,7 @@ export default function Armstrong3DPreview({
     return () => window.cancelAnimationFrame(raf);
   }, [zoomed, buildActive, buildPlaying, totalAnimMs]);
 
-  const styleOpts = useMemo(() => ({ wallColorId, floorType, floorColorId, wheelZoom, tileId }), [wallColorId, floorType, floorColorId, wheelZoom, tileId]);
-  const tileLabel = tileId ? getArmstrongTile(tileId).label : "";
+  const styleOpts = useMemo(() => ({ wallType, wallColorId, floorType, floorColorId, wheelZoom, tileId }), [wallType, wallColorId, floorType, floorColorId, wheelZoom, tileId]);
   const scene = useMemo(() => buildArmstrongScene(input, plan, yaw, pitch, viewMode, zoom, styleOpts), [input, plan, yaw, pitch, viewMode, zoom, styleOpts]);
   const fullScene = useMemo(() => (buildAnim ? buildArmstrongScene(input, plan, yaw, pitch, viewMode, zoom, styleOpts, buildAnim) : scene), [buildAnim, input, plan, yaw, pitch, viewMode, zoom, styleOpts, scene]);
   const currentMeta = VIEW_MODES.find((m) => m.id === viewMode) ?? VIEW_MODES[0];
@@ -1523,7 +1806,6 @@ export default function Armstrong3DPreview({
           <div className="flex flex-wrap items-center gap-2">
             <Box size={16} strokeWidth={2.3} className="text-graphite/55" />
             <span className={cn("font-extrabold text-graphite", compact ? "text-[13px]" : "text-[14.5px]")}>3D · {currentMeta.label.toLowerCase()}</span>
-            <span className="text-[11px] font-semibold text-graphite/45">· Т-профиль, плиты 600×600{tileLabel ? ` · ${tileLabel}` : ""}</span>
           </div>
           <button
             type="button"
@@ -1549,11 +1831,15 @@ export default function Armstrong3DPreview({
           <span className="text-[11px] font-semibold text-graphite/45">остальные режимы — в полноэкранном окне</span>
         </div>
         <div className="relative bg-[#f4f5f5]">
-          <SceneCanvas scene={scene} ariaLabel={`3D-вид помещения (${currentMeta.label}) с потолком Армстронг`} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onEndDrag={endDrag} onDoubleClick={resetView} onWheelZoom={handleWheelZoom} className={compact ? "max-h-[440px]" : "max-h-[540px]"} />
+          {/* Колесо мыши в карточке не масштабирует сцену: карточка закреплена при прокрутке, и колесо над ней
+              должно просто листать страницу (как над планом фасада на «Сайдинге»). Масштаб колесом — в полноэкранном окне. */}
+          <SceneCanvas scene={scene} ariaLabel={`3D-вид помещения (${currentMeta.label}) с потолком Армстронг`} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onEndDrag={endDrag} onDoubleClick={resetView} className={cn("ceiling-3d-fit", compact ? "max-h-[440px]" : "max-h-[540px]")} />
         </div>
       </div>
 
-      {zoomed && (
+      {/* Полноэкранное окно вынесено в document.body: карточка 3D-вида стоит в закреплённом при прокрутке
+          блоке, и без выноса окно оказалось бы под шапкой сайта */}
+      {zoomed && createPortal(
         <div className="fixed inset-0 z-[100] flex flex-col bg-graphite/95 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="3D-вид помещения Армстронг на весь экран" onClick={() => setZoomed(false)}>
           <div className="flex items-center justify-between gap-4 text-white">
             <div className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-pro">3D-осмотр · {currentMeta.label} · {zoom}</div>
@@ -1629,7 +1915,8 @@ export default function Armstrong3DPreview({
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

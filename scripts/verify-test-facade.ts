@@ -17,6 +17,7 @@ import {
   TEST_FACADE_MODES,
   applyGableType,
   calcTestFacade,
+  clampGableOpening,
   getGableGeometry,
   getGableType,
   getSeamRule,
@@ -24,6 +25,7 @@ import {
   gableHeightAtX,
   maxBrokenApexOffset,
   maxBrokenInset,
+  maxGableWindowY,
   resolveSeamPositions,
   sanitizeTestFacade,
   withStandardFacadeColors,
@@ -124,9 +126,41 @@ test("«От центра» puts an H profile at the facade centre and lays whol
   assert.deepEqual(getSeamRule(2000, "center"), [1000], "центральный H-профиль ставится и на фасаде короче панели");
   assert.deepEqual(
     TEST_H_PROFILE_PLACEMENTS.map((item) => item.label),
-    ["Самый выгодный", "Симметрично", "От центра", "Слева", "Справа"],
+    ["Самый выгодный", "Симметрично", "От центра", "От центра 2", "Слева", "Справа"],
   );
   assert.equal(sanitizeTestFacade({ hPlacement: "center" }).hPlacement, "center");
+});
+
+test("center-panel places a full 3 m panel at the centre with outward whole panels", () => {
+  for (const L of [100, 2000, 3000, 3001, 4000, 5000, 6000, 8000, 10000, 12500, 20000, 100000]) {
+    const seams = getSeamRule(L, "center-panel");
+    const boundaries = [0, ...seams, L];
+    const spans = boundaries.slice(1).map((end, i) => end - boundaries[i]);
+    assert.ok(spans.every((length) => length > 0 && length <= SIDING_ELEMENTS.panel.length));
+    if (L <= 3000) { assert.deepEqual(seams, []); continue; }
+    assert.ok(!seams.includes(L / 2), "no joint through the middle of the central panel");
+    const i = boundaries.findIndex((value) => value > L / 2);
+    assert.equal(boundaries[i] - boundaries[i - 1], 3000);
+    assert.ok(Math.abs((boundaries[i] + boundaries[i - 1]) / 2 - L / 2) <= 0.5);
+    assert.ok(spans.slice(1, -1).every((length) => length === 3000));
+    for (let j = 0; j < seams.length; j++) assert.ok(Math.abs(seams[j] + seams[seams.length - 1 - j] - L) <= 1);
+  }
+  assert.deepEqual(getSeamRule(6000, "center-panel"), [1500, 4500]);
+  assert.deepEqual(getSeamRule(8000, "center-panel"), [2500, 5500]);
+  assert.deepEqual(getSeamRule(10000, "center-panel"), [500, 3500, 6500, 9500]);
+  const saved = sanitizeTestFacade({ hPlacement: "center-panel" });
+  assert.equal(saved.hPlacement, "center-panel");
+  assert.deepEqual(sanitizeTestFacade(JSON.parse(JSON.stringify(saved))), saved);
+
+  for (const mode of ["side-gable", "gable", "broken-gable"] as const) {
+    const g = getGableGeometry(input, sanitizeTestFacade({ mode, sideGable: { shape: "broken" } }))!;
+    verifyPacking(g, "center-panel");
+  }
+  const facade = { ...input, facadeLength: 8 };
+  const result = calcTestFacade(facade, null, "center-panel");
+  assert.deepEqual(result.pieces.filter(p => p.row === 0).map(p => [p.x0, p.x1]), [[0, 2500], [2500, 5500], [5500, 8000]]);
+  assert.equal(result.seamLines, 2);
+  assert.equal(result.hLengthMm, 6000);
 });
 
 test("H buttons are four independent modes, exactly one active", () => {
@@ -252,6 +286,53 @@ test("combined facade keeps windows, doors, and their material allowance", () =>
   assert.equal(result.openingsArea, plain.openingsArea);
   assert.equal(result.netArea, Math.round((plain.netArea + g.width * g.gableHeight / 2) * 100) / 100);
   assert.equal(result.table.find((item) => item.key === "jamb")?.qty, plain.table.find((item) => item.key === "jamb")?.qty);
+});
+
+test("starter strip in facades with a gable skips doors at floor level", () => {
+  const door: FacadeOpening = { id: "d", kind: "door", trim: "j", width: 0.8, height: 2.1, x: 2.7, y: 0 };
+  const facade: SidingInput = { ...input, facadeLength: 3.8, openings: [door] };
+  for (const shape of ["gable", "broken"] as const) {
+    const geometry = getGableGeometry(facade, sanitizeTestFacade({ mode: "side-gable", sideGable: { shape } }))!;
+    const result = calcTestFacade(facade, geometry);
+    assert.deepEqual(result.startSegments, [[0, 2700], [3500, 3800]]);
+    assert.equal(result.startLengthMm, 3000);
+    assert.equal(result.table.find((r) => r.key === "start")?.qty, 1);
+  }
+});
+
+test("windows on a side facade may move vertically into either gable while doors stay below it", () => {
+  const facade: SidingInput = {
+    ...input,
+    facadeLength: 6,
+    facadeHeight: 3,
+    openings: [
+      { id: "w", kind: "window", trim: "j", width: 1.2, height: 1.2, x: 2.4, y: 3.1 },
+      { id: "d", kind: "door", trim: "j", width: 0.9, height: 2.1, x: 4.6, y: 0 },
+    ],
+  };
+  for (const shape of ["gable", "broken"] as const) {
+    const g = getGableGeometry(facade, sanitizeTestFacade({ mode: "side-gable", sideGable: { shape } }))!;
+    const result = calcTestFacade(facade, g);
+    const window = result.openings.find((o) => o.id === "w")!;
+    const door = result.openings.find((o) => o.id === "d")!;
+    assert.ok(window.y >= g.wallHeight, `${shape}: window lies on the gable`);
+    assert.equal(window.width, 1.2);
+    assert.equal(window.height, 1.2);
+    const [left, right] = gableSpanAtHeight(g, window.y + window.height);
+    assert.ok(window.x >= left - 0.001 && window.x + window.width <= right + 0.001, `${shape}: window stays inside the slopes`);
+    assert.equal(door.y, 0);
+    assert.ok(door.y + door.height <= g.wallHeight);
+    assert.equal(result.openingsArea, Math.round((window.width * window.height + door.width * door.height) * 100) / 100);
+    assert.equal(result.startLengthMm, 5100);
+
+    const tooHigh = clampGableOpening({ ...window, x: 0, y: g.totalHeight }, g);
+    assert.equal(tooHigh.width, window.width, `${shape}: vertical move keeps window width`);
+    assert.equal(tooHigh.height, window.height, `${shape}: vertical move keeps window height`);
+    assert.ok(tooHigh.y > g.wallHeight, `${shape}: window can reach the gable`);
+    assert.ok(tooHigh.y <= maxGableWindowY(g, tooHigh.width, tooHigh.height));
+    const [l, r] = gableSpanAtHeight(g, tooHigh.y + tooHigh.height);
+    assert.ok(tooHigh.x >= l - 0.001 && tooHigh.x + tooHigh.width <= r + 0.001, `${shape}: window shifts towards the apex`);
+  }
 });
 
 test("gable slopes are trimmed with J profile only — never with the top finish plank", () => {

@@ -15,6 +15,7 @@
  * ========================================================================= */
 
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import {
   AlignCenterHorizontal,
   ArrowLeftRight,
@@ -1235,7 +1236,7 @@ export default function PlanPreview({
             className="relative block w-full bg-white text-left"
             aria-label="Редактирование светильников 600×600 на плане монтажа"
           >
-            <div className={cn("mx-auto w-full", compact ? "max-h-[340px] flex items-center justify-center p-1.5" : "p-2 lg:p-3")}>
+            <div className={cn("ceiling-plan-fit mx-auto w-full", compact ? "max-h-[340px] flex items-center justify-center p-1.5" : "p-2 lg:p-3")}>
               <PlanSvg
                 plan={plan}
                 colorId={input.colorId}
@@ -1259,7 +1260,7 @@ export default function PlanPreview({
             aria-label="Открыть план монтажа на весь экран"
             className="group relative block w-full cursor-zoom-in bg-white text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pro"
           >
-            <div className={cn("mx-auto w-full", compact ? "max-h-[340px] flex items-center justify-center p-1.5" : "p-2 lg:p-3")}>
+            <div className={cn("ceiling-plan-fit mx-auto w-full", compact ? "max-h-[340px] flex items-center justify-center p-1.5" : "p-2 lg:p-3")}>
               <PlanSvg
                 plan={plan}
                 colorId={input.colorId}
@@ -1309,8 +1310,9 @@ export default function PlanPreview({
         </div>
       </div>
 
-      {/* Полноэкранный просмотр плана монтажа */}
-      {zoomed && (
+      {/* Полноэкранный просмотр плана монтажа. Окно вынесено в document.body: карточка плана стоит
+          в закреплённом при прокрутке блоке, и без выноса окно оказалось бы под шапкой сайта */}
+      {zoomed && createPortal(
         <div
           className="fixed inset-0 z-[100] flex flex-col bg-graphite/95 p-3 sm:p-6"
           role="dialog"
@@ -1378,7 +1380,8 @@ export default function PlanPreview({
           <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12px] font-semibold text-white/75">
             <Legend plan={plan} dark />
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

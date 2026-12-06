@@ -4,7 +4,9 @@
  *   Используется на странице «Сайдинг» через SidingCalculator.tsx и на странице «Тест» напрямую (src/pages/TestPage.tsx).
  *   Чем страницы отличаются (стартовый фасад без окон и дверей, кнопка «От центра», закреплённый «План фасада») —
  *   перечислено в VARIANT_FEATURES ниже; там же эти отличия можно включить и для страницы «Сайдинг».
- *   Режимы: обычный фасад, фасад с фронтоном, отдельный фронтон и 3D. Геометрия фронтонов и раскрой находятся в src/data/testFacade.ts.
+ *   Режимы: обычный фасад, фасад с фронтоном, отдельный фронтон, 3D и «Построить» — периметр по стенам
+ *   с углами только 90°, кнопками стен в плане и индивидуальной высотой каждой стены (по умолчанию 3 м).
+ *   Геометрия фронтонов и раскрой находятся в src/data/testFacade.ts, периметр — в src/data/sidingPerimeter.ts.
  *   В режиме 3D доступны изометрия и вид сверху с размерами дома и настройками кровли.
  * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Вся математика раскроя, габариты элементов и стартовый пример приходят из src/data/siding.ts, сохранённый ввод пользователя — из localStorage ("test:siding-input", отдельно от страницы «Сайдинг»), стартовые значения и цвета — из настроек страницы «Сайдинг» в админке, печать — из src/utils/printSidingLayout.ts, полноэкранное окно плана — из src/components/SidingPlanLightbox.tsx.
  * КАК ИЗМЕНИТЬ:
@@ -19,8 +21,6 @@ import {
   Box,
   ChevronDown,
   DoorOpen,
-  Maximize2,
-  Minimize2,
   LayoutGrid,
   MoveHorizontal,
   MoveVertical,
@@ -65,10 +65,22 @@ import {
 } from "../data/siteSettings";
 import ArticleCell from "./ArticleCell";
 import { printSidingOverlay } from "../utils/printSidingLayout";
+import {
+  clampWallHeight,
+  heightsForPoints,
+  loadSidingPerimeter,
+  saveSidingPerimeter,
+  sanitizeSidingPerimeter,
+  sidingWallLengths,
+  type SidingPerimeter,
+} from "../data/sidingPerimeter";
 import SidingPlanLightbox, { PlanZoomHint } from "./SidingPlanLightbox";
+import RoomBuilderModal, { RoomContourMiniPreview } from "./RoomBuilderModal";
+import SidingWallSwitcher from "./SidingWallSwitcher";
 import SidingHouse3D from "./SidingHouse3D";
 import SidingTopView from "./SidingTopView";
 import HouseRoofSelector from "./HouseRoofSelector";
+import { type CustomRoomContour } from "../data/roomPolygon";
 import GableFields, { ApexOffsetControl, BreakControls } from "./GableFields";
 import GableFacadeScheme from "./GableFacadeScheme";
 import { PriceStatusBar } from "./PriceStatusBar";
@@ -78,7 +90,9 @@ import {
   clampApexOffset,
   getGableGeometry,
   getGableType,
+  gableSpanAtHeight,
   loadTestFacade,
+  maxGableWindowY,
   resolveSeamPositions,
   sanitizeTestFacade,
   saveTestFacade,
@@ -94,6 +108,7 @@ import {
 import HProfilePlacementControl from "./HProfilePlacementControl";
 import { DEFAULT_HOUSE_3D, loadHouseDimensions, saveHouseDimensions, type HouseDimensions } from "../data/house3D";
 import { cn } from "../utils/cn";
+import { usePlanStickyTop } from "../hooks/usePlanStickyTop";
 
 /* БЛОК: Загрузка сохранённых параметров фасада из памяти браузера (loadInput)
  * ЗА ЧТО ОТВЕЧАЕТ: Читает предыдущий ввод посетителя из localStorage, чтобы при перезагрузке страницы его окна, двери и размеры фасада не сбрасывались.
@@ -459,7 +474,12 @@ function FacadeScheme({
         );
       })}
 
-      <rect x={ox} y={bottom - 3.5} width={W} height={3.5} fill={scheme.trim} stroke={scheme.trimEdge} strokeWidth="0.6" />
+      {/* Стартовая планка идёт только по свободным участкам у пола, не через дверные проёмы. */}
+      {calc.startSegments.map(([from, to], index) => (
+        <rect key={`start-${index}`} data-testid={`siding-start-${index}`}
+          x={xToPx(from / 1000)} y={bottom - 3.5} width={((to - from) / 1000) * scale} height={3.5}
+          fill={scheme.trim} stroke={scheme.trimEdge} strokeWidth="0.6" />
+      ))}
       {input.straightTop && <rect x={ox} y={oy} width={W} height={3} fill={finishTone.trim} stroke={finishTone.trimEdge} strokeWidth="0.6" />}
 
       <rect x={ox} y={oy} width={edgeW} height={H} fill={edgeTone(input.leftEdge).trim} stroke={edgeTone(input.leftEdge).trimEdge} strokeWidth="0.8" />
@@ -599,18 +619,17 @@ export type SidingCalculatorVariant = "test" | "siding";
  *   defaultOpenings — стартовый фасад с окном и дверью (true) или пустой, без проёмов (false);
  *   centerPlacement — показывать ли кнопку «От центра» в «Смещении H профиля»;
  *   stickyPlan — закреплять ли блок «План фасада» (вместе с «Раскроем панелей» под ним) при прокрутке,
- *     пока листается левая колонка с настройками («Итого материалы» и «Спецификация» идут ниже на всю ширину);
- *   compact — доступен ли на странице переключатель «Компактно / Подробно»: в компактном виде меньше отступов,
- *     мельче поля и цветовые кружки.
- * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Задано прямо здесь; выбор «Компактно / Подробно» запоминается в localStorage.
+ *     пока листается левая колонка с настройками («Итого материалы» и «Спецификация» идут ниже на всю ширину).
+ *   Переключателя «Компактно / Подробно» больше нет: калькулятор всегда показывается в компактном виде.
+ * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Задано прямо здесь.
  * КАК ИЗМЕНИТЬ: Чтобы перенести новинку со страницы «Тест» на страницу «Сайдинг», поменяйте нужное значение
  *   в строке siding на такое же, как в строке test. */
 const VARIANT_FEATURES: Record<
   SidingCalculatorVariant,
-  { defaultOpenings: boolean; centerPlacement: boolean; stickyPlan: boolean; compact: boolean }
+  { defaultOpenings: boolean; centerPlacement: boolean; stickyPlan: boolean }
 > = {
-  test: { defaultOpenings: false, centerPlacement: true, stickyPlan: true, compact: true },
-  siding: { defaultOpenings: false, centerPlacement: true, stickyPlan: true, compact: true },
+  test: { defaultOpenings: false, centerPlacement: true, stickyPlan: true },
+  siding: { defaultOpenings: false, centerPlacement: true, stickyPlan: true },
 };
 
 /* БЛОК: Одноразовая очистка сохранённых проёмов (clearSavedOpenings)
@@ -677,7 +696,7 @@ function OptionalDiv({
 
 const CALCULATOR_STORAGE: Record<
   SidingCalculatorVariant,
-  { input: string; perType: string; facade: string; planView: string; house: string; compactView: string; openingsCleared: string }
+  { input: string; perType: string; facade: string; planView: string; house: string; openingsCleared: string }
 > = {
   test: {
     input: "test:siding-input",
@@ -685,7 +704,6 @@ const CALCULATOR_STORAGE: Record<
     facade: "test:facade-shape",
     planView: "test:plan-view",
     house: "test:house-3d",
-    compactView: "test:compact-view",
     openingsCleared: "test:openings-cleared",
   },
   siding: {
@@ -694,7 +712,6 @@ const CALCULATOR_STORAGE: Record<
     facade: "siding:facade-shape",
     planView: "siding:plan-view",
     house: "siding:house-3d",
-    compactView: "siding:compact-view",
     openingsCleared: "siding:openings-cleared",
   },
 };
@@ -709,50 +726,50 @@ export default function TestSidingCalculator({
   const storage = CALCULATOR_STORAGE[variant];
   const features = VARIANT_FEATURES[variant];
 
-  /* БЛОК: Текущий вид калькулятора (compactView, dense, dc)
-   * ЗА ЧТО ОТВЕЧАЕТ: compactView — выбор пользователя («Компактно» / «Подробно»), dense — включён ли
-   *   уплотнённый вид именно сейчас, dc — помощник, который подставляет компактные классы отступов.
-   * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: localStorage (storage.compactView) и VARIANT_FEATURES выше.
-   * КАК ИЗМЕНИТЬ: Значения отступов и размеров — в парах классов dc("обычный", "компактный") в разметке ниже. */
-  const [compactView, setCompactView] = useState(() => {
-    try {
-      return localStorage.getItem(storage.compactView) !== "0";
-    } catch {
-      return true;
-    }
-  });
-  useEffect(() => {
-    if (!features.compact) return;
-    try {
-      localStorage.setItem(storage.compactView, compactView ? "1" : "0");
-    } catch {}
-  }, [features.compact, compactView, storage.compactView]);
-  const dense = features.compact && compactView;
+  /* БЛОК: Вид калькулятора (dense, dc)
+   * ЗА ЧТО ОТВЕЧАЕТ: Калькулятор всегда показывается в компактном виде — кнопка «Подробно» убрана,
+   *   а сохранённый раньше выбор просторного вида больше не учитывается. dc — помощник, который
+   *   подставляет компактные классы отступов.
+   * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Задано прямо здесь.
+   * КАК ИЗМЕНИТЬ: Значения отступов и размеров — второй (компактный) набор классов в dc("обычный", "компактный"). */
+  const dense = true;
   const dc = (normal: string, compact: string) => (dense ? compact : normal);
+
+  /* БЛОК: Построенный периметр фасада и его стены | ЗА ЧТО ОТВЕЧАЕТ: Конструктор с шагом 90°,
+     кнопки «Стена 1», «Стена 2»… в плане фасада и индивидуальная высота каждой стены (по умолчанию 3 м).
+     ОТКУДА ДАННЫЕ: src/data/sidingPerimeter.ts; конструктор — RoomBuilderModal с orthogonalOnly. */
+  const [perimeter, setPerimeter] = useState<SidingPerimeter | null>(() => loadSidingPerimeter(variant));
+  const [buildActive, setBuildActive] = useState<boolean>(() => Boolean(perimeter?.active));
+  const [perimeterOpen, setPerimeterOpen] = useState(false);
+
   const [input, setInput] = useState<SidingInput>(() => {
     /* До чтения памяти один раз убираем сохранённые ранее стандартные окна и двери */
     if (!features.defaultOpenings) clearSavedOpenings(storage);
-    return loadInput(storage.input, features.defaultOpenings);
+    const base = loadInput(storage.input, features.defaultOpenings);
+    /* При активном сохранённом периметре сразу показываем фасад последней выбранной стены. */
+    if (perimeter?.active && perimeter.points.length >= 3) {
+      const lengths = sidingWallLengths(perimeter.points);
+      const index = Math.min(perimeter.selected, lengths.length - 1);
+      const wallLength = Math.max(0.2, lengths[index]);
+      const wallHeight = clampWallHeight(perimeter.heights[index]);
+      return {
+        ...base,
+        facadeLength: wallLength,
+        facadeHeight: wallHeight,
+        openings: base.openings.map((opening) => clampOpening(opening, wallLength, wallHeight)),
+      };
+    }
+    return base;
   });
   const [facadeSettings, setFacadeSettings] = useState<TestFacadeSettings>(() => loadTestFacade(storage.facade));
 
   /* БЛОК: Отступ закреплённого «Плана фасада» от верха экрана (planStickyTop)
    * ЗА ЧТО ОТВЕЧАЕТ: Измеряет настоящую высоту шапки сайта (она меняется на телефоне и при выключенной бегущей
    *   строке), чтобы закреплённый план вставал ровно под шапкой с зазором 12 px и не прятался под неё.
-   * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Элемент <header> страницы; правила закрепления — класс .plan-sticky в src/index.css.
-   * КАК ИЗМЕНИТЬ: Зазор под шапкой — число PLAN_STICKY_GAP ниже. */
-  const PLAN_STICKY_GAP = 12;
-  const [planStickyTop, setPlanStickyTop] = useState(140 + PLAN_STICKY_GAP);
-  useEffect(() => {
-    if (!features.stickyPlan) return;
-    const header = document.querySelector("header");
-    if (!header) return;
-    const update = () => setPlanStickyTop(Math.round(header.getBoundingClientRect().height) + PLAN_STICKY_GAP);
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(header);
-    return () => observer.disconnect();
-  }, [features.stickyPlan]);
+   *   Тот же расчёт используют страницы «Грильято» и «Армстронг» для плана монтажа и 3D-вида.
+   * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: src/hooks/usePlanStickyTop.ts; правила закрепления — класс .plan-sticky в src/index.css.
+   * КАК ИЗМЕНИТЬ: Зазор под шапкой — число PLAN_STICKY_GAP в src/hooks/usePlanStickyTop.ts. */
+  const planStickyTop = usePlanStickyTop(features.stickyPlan);
   const [printError, setPrintError] = useState(false);
   const [planZoomed, setPlanZoomed] = useState(false);
   /* Режим блока «План фасада»: «Сторона 1» — обычный план фасада, «3D вид» — изометрия, «Вид сверху» — план с редактируемыми размерами дома */
@@ -770,6 +787,10 @@ export default function TestSidingCalculator({
   }, [houseDims, storage.house]);
 
   useEffect(() => {
+    saveSidingPerimeter(variant, perimeter);
+  }, [perimeter, variant]);
+
+  useEffect(() => {
     try { localStorage.setItem(PLAN_VIEW_STORAGE_KEY, planView); } catch {}
   }, [planView, PLAN_VIEW_STORAGE_KEY]);
 
@@ -785,7 +806,11 @@ export default function TestSidingCalculator({
   const svgRef = useRef<SVGSVGElement>(null);
   const { prices, status: priceStatus, updatedAt, refreshing, refresh, changed, checkedCount } = usePrices(SPEC_PRICE_SHEET);
 
-  const geometry = useMemo(() => getGableGeometry(input, facadeSettings), [input, facadeSettings]);
+  /* В режиме «Построить» каждая стена периметра показывается как прямой фасад без фронтона. */
+  const geometry = useMemo(
+    () => (buildActive && perimeter ? null : getGableGeometry(input, facadeSettings)),
+    [buildActive, perimeter, input, facadeSettings],
+  );
   /* Позиции швов H-профиля: «Самый выгодный» минимизирует остатки, «Симметрично» даёт зеркальную раскладку */
   /* «Самый выгодный»: считаются варианты «Симметрично», «Слева» и «Справа», выбирается самый дешёвый
      по сумме спецификации (цены из Google-таблицы); при равной цене — меньше панелей. */
@@ -817,23 +842,35 @@ export default function TestSidingCalculator({
     () => calcTestFacade(input, geometry, facadeSettings.hPlacement, seamPositions),
     [input, geometry, facadeSettings.hPlacement, seamPositions],
   );
-  const standaloneGable = facadeSettings.mode === "gable" || facadeSettings.mode === "broken-gable";
+  const standaloneGable = !(buildActive && perimeter) && (facadeSettings.mode === "gable" || facadeSettings.mode === "broken-gable");
+  const selectedWallIndex = perimeter ? Math.min(perimeter.selected, Math.max(0, perimeter.points.length - 1)) : 0;
   const facadeLabel =
-    facadeSettings.mode === "gable"
-      ? "Фронтон"
-      : facadeSettings.mode === "broken-gable"
-        ? "Ломаный фронтон"
-        : facadeSettings.sideGable.shape === "none"
-          ? "Фасад без фронтона"
-          : facadeSettings.sideGable.shape === "broken"
-            ? "Фасад с ломаным фронтоном"
-            : "Фасад с фронтоном";
+    buildActive && perimeter
+      ? `Стена ${selectedWallIndex + 1} · ${m2(input.facadeLength)} × ${m2(input.facadeHeight)} м`
+      : facadeSettings.mode === "gable"
+        ? "Фронтон"
+        : facadeSettings.mode === "broken-gable"
+          ? "Ломаный фронтон"
+          : facadeSettings.sideGable.shape === "none"
+            ? "Фасад без фронтона"
+            : facadeSettings.sideGable.shape === "broken"
+              ? "Фасад с ломаным фронтоном"
+              : "Фасад с фронтоном";
   /* Блок «Тип фронтона»: «Без фронтона» / «С фронтоном» / «С ломаным фронтоном» остаются в режиме
      «Одна сторона» (с фронтоном), «Фронтон» и «Ломаный фронтон» переключают на режимы отдельных фронтонов */
   const gableType = getGableType(facadeSettings);
   const chooseGableType = (type: GableType) => {
     setPlanZoomed(false);
+    /* Любой тип фасада, кроме «Построить», выходит из режима стен периметра. */
+    const wasBuilt = buildActive;
+    setBuildActive(false);
+    setPerimeter((previous) => (previous ? { ...previous, active: false } : previous));
+    setPerimeterOpen(false);
     const currentType = getGableType(facadeSettings);
+    if (wasBuilt && type === currentType) {
+      setPlanView("side1");
+      return;
+    }
     if (type !== currentType) {
       perTypeRef.current = { ...perTypeRef.current, [currentType]: { input, facadeSettings } };
       savePerTypeStore(perTypeRef.current, storage.perType);
@@ -1036,31 +1073,41 @@ export default function TestSidingCalculator({
       return next;
     });
 
-  /* Эффективные габариты для проёмов: у стены — длина/высота фасада, у отдельного фронтона — основание/высота фронтона */
+  /* Эффективная ширина фасада для ползунков проёмов. */
   const effWidth = geometry ? geometry.width : input.facadeLength;
 
   const patchOpening = (id: string, changes: Partial<FacadeOpening>) =>
     setInput((prev) => {
       const width = geometry ? geometry.width : prev.facadeLength;
-      const height = geometry
-        ? geometry.mode === "side-gable"
-          ? Math.max(0.1, geometry.wallHeight)
-          : Math.max(0.1, geometry.gableHeight)
-        : prev.facadeHeight;
       return {
         ...prev,
         openings: prev.openings.map((o) => {
           if (o.id !== id) return o;
+          const height = geometry && o.kind === "window"
+            ? geometry.totalHeight
+            : geometry && geometry.mode === "side-gable"
+              ? geometry.wallHeight
+              : prev.facadeHeight;
           const clamped = clampOpening({ ...o, ...changes }, width, height);
-          if (!geometry || geometry.mode === "side-gable") return clamped;
-          return clampGableOpening(clamped, geometry, clamped);
+          return geometry && o.kind === "window" ? clampGableOpening(clamped, geometry, clamped) : clamped;
         }),
       };
     });
 
-  /* Положение проёма по фасаду: бегунок в том же стиле, что «Смещение вершины» (см. src/components/GableFields.tsx) */
+  /* Ползунки положения окна учитывают не только основание, но и сужающийся к вершине контур кровли. */
   const openingMaxX = (o: FacadeOpening) => Math.max(0, effWidth - o.width);
-  const openingCenterX = (o: FacadeOpening) => openingMaxX(o) / 2;
+  const openingXRange = (o: FacadeOpening) => {
+    const max = openingMaxX(o);
+    if (!geometry || o.kind !== "window") return { min: 0, max };
+    const [bottomLeft, bottomRight] = gableSpanAtHeight(geometry, o.y);
+    const [topLeft, topRight] = gableSpanAtHeight(geometry, o.y + o.height);
+    const min = Math.min(max, Math.max(0, Math.ceil(Math.max(bottomLeft, topLeft) * 1000 - 1e-6) / 1000));
+    const edge = Math.floor((Math.min(bottomRight, topRight) - o.width) * 1000 + 1e-6) / 1000;
+    return { min, max: Math.max(min, Math.min(max, edge)) };
+  };
+  const openingMaxY = (o: FacadeOpening) => geometry && o.kind === "window"
+    ? maxGableWindowY(geometry, o.width, o.height)
+    : Math.max(0, input.facadeHeight - o.height);
 
   const addOpening = (kind: FacadeOpening["kind"]) =>
     setInput((prev) => {
@@ -1076,13 +1123,102 @@ export default function TestSidingCalculator({
         ...prev,
         openings: [
           ...prev.openings,
-          !geometry || geometry.mode === "side-gable" ? clamped : clampGableOpening(clamped, geometry, clamped),
+          geometry && kind === "window" ? clampGableOpening(clamped, geometry, clamped) : clamped,
         ],
       };
     });
 
   const removeOpening = (id: string) =>
     setInput((prev) => ({ ...prev, openings: prev.openings.filter((o) => o.id !== id) }));
+
+  /* БЛОК: Стены периметра — длины и индивидуальные высоты | ЗА ЧТО ОТВЕЧАЕТ: Данные для кнопок
+     «Стена 1», «Стена 2»… и кнопок «Высота» в «Плане фасада» | ОТКУДА ДАННЫЕ: perimeter.points и perimeter.heights */
+  const perimeterWalls = useMemo(() => {
+    if (!perimeter) return [];
+    return sidingWallLengths(perimeter.points).map((length, index) => ({
+      length,
+      height: clampWallHeight(perimeter.heights[index]),
+    }));
+  }, [perimeter]);
+
+  /* Переводит фасад на выбранную стену: её длина и её высота, проёмы вписываются в новые габариты. */
+  const applyWallToInput = (source: SidingPerimeter, index: number) => {
+    const lengths = sidingWallLengths(source.points);
+    const wallLength = Math.max(0.2, lengths[index] ?? lengths[0] ?? 3);
+    const wallHeight = clampWallHeight(source.heights[index]);
+    setInput((previous) => ({
+      ...previous,
+      facadeLength: wallLength,
+      facadeHeight: wallHeight,
+      openings: previous.openings.map((opening) => clampOpening(opening, wallLength, wallHeight)),
+    }));
+  };
+
+  const selectPerimeterWall = (index: number) => {
+    if (!perimeter || index < 0 || index >= perimeterWalls.length) return;
+    const next = { ...perimeter, selected: index, active: true };
+    setPerimeter(next);
+    setBuildActive(true);
+    applyWallToInput(next, index);
+    setPlanZoomed(false);
+    setPlanView("side1");
+  };
+
+  /* Высота меняется только у своей стены; если она открыта, план фасада сразу пересчитывается. */
+  const changeWallHeight = (index: number, value: number) => {
+    if (!perimeter) return;
+    const height = clampWallHeight(value);
+    const next = {
+      ...perimeter,
+      active: true,
+      heights: perimeter.heights.map((current, wallIndex) => (wallIndex === index ? height : current)),
+    };
+    setPerimeter(next);
+    if (index === perimeter.selected) {
+      setInput((previous) => ({
+        ...previous,
+        facadeHeight: height,
+        openings: previous.openings.map((opening) => clampOpening(opening, previous.facadeLength, height)),
+      }));
+    }
+  };
+
+  const openPerimeterBuilder = () => {
+    setPerimeterOpen(true);
+    if (perimeter && perimeter.points.length >= 3) {
+      /* Сохранённый периметр уже есть — сразу показываем его стены, не дожидаясь повторного сохранения. */
+      const index = Math.min(perimeter.selected, perimeter.points.length - 1);
+      const next = { ...perimeter, selected: index, active: true };
+      setPerimeter(next);
+      setBuildActive(true);
+      applyWallToInput(next, index);
+    }
+  };
+
+  const handlePerimeterApply = (contour: CustomRoomContour) => {
+    const heights = heightsForPoints(contour.points, perimeter);
+    const selected = Math.max(0, Math.min(perimeter?.selected ?? 0, contour.points.length - 1));
+    const candidate = sanitizeSidingPerimeter({
+      points: contour.points,
+      heights,
+      selected,
+      active: true,
+    });
+    if (!candidate) return;
+    setPerimeter(candidate);
+    setBuildActive(true);
+    setPerimeterOpen(false);
+    applyWallToInput(candidate, candidate.selected);
+    setPlanZoomed(false);
+    setPlanView("side1");
+  };
+
+  const perimeterContour = useMemo<CustomRoomContour | null>(
+    () => (perimeter
+      ? { points: perimeter.points.map((point) => ({ ...point })), lockedEdges: perimeter.points.map(() => false) }
+      : null),
+    [perimeter],
+  );
 
   const color = getSidingPanelColor(input.colorId);
   const hColor = getTrimColor(input, "hProfile");
@@ -1116,7 +1252,7 @@ export default function TestSidingCalculator({
       )}
     >
       <div className="mx-auto max-w-[1400px] px-4 lg:px-8">
-        {/* БЛОК: Заголовок калькулятора и переключатель вида | ЗА ЧТО ОТВЕЧАЕТ: Шапка раздела расчёта. На странице «Тест» справа стоит кнопка «Компактно / Подробно» | КАК ИЗМЕНИТЬ: Текст заголовка — в <h2> */}
+        {/* БЛОК: Заголовок калькулятора | ЗА ЧТО ОТВЕЧАЕТ: Шапка раздела расчёта | КАК ИЗМЕНИТЬ: Текст заголовка — в <h2> */}
         <motion.div
           initial={{ opacity: 0, y: 22 }}
           animate={{ opacity: 1, y: 0 }}
@@ -1132,19 +1268,6 @@ export default function TestSidingCalculator({
                 Расчёт ПВХ сайдинга
               </h2>
             </div>
-
-            {features.compact && (
-              <button
-                type="button"
-                onClick={() => setCompactView((v) => !v)}
-                aria-pressed={compactView}
-                title={compactView ? "Показать просторный вид с крупными полями" : "Убрать лишние отступы и сделать калькулятор компактнее"}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-white px-3 text-[12px] font-extrabold text-graphite/70 transition-colors hover:border-graphite/40 hover:text-graphite"
-              >
-                {compactView ? <Maximize2 size={14} strokeWidth={2.4} /> : <Minimize2 size={14} strokeWidth={2.4} />}
-                {compactView ? "Подробно" : "Компактно"}
-              </button>
-            )}
           </div>
         </motion.div>
 
@@ -1170,15 +1293,47 @@ export default function TestSidingCalculator({
                   onOffset={(apexOffset) => patchGable({ apexOffset })}
                   onBreakHeight={(breakHeight) => patchGable({ breakHeight })}
                   onBreakInset={(breakInset) => patchGable({ breakInset })}
+                  buildActive={Boolean(buildActive && perimeter)}
+                  onBuild={openPerimeterBuilder}
+                  perimeterWalls={perimeterWalls.length}
                 />
+                {buildActive && perimeterContour && (
+                  <div className="mt-3" data-testid="siding-perimeter-preview">
+                    <RoomContourMiniPreview
+                      contour={perimeterContour}
+                      compact={dense}
+                      edgeLabels="number"
+                      selectedEdge={selectedWallIndex}
+                      onEdit={openPerimeterBuilder}
+                    />
+                  </div>
+                )}
               </div>
             )}
 
             {/* БЛОК: Размеры фасада | Порядок: длина, общая высота (сразу под длиной), высота фасада,
                 высота фронтона, а для ломаного — излом и смещение вершины под высотой фронтона */}
             {!standaloneGable && <div className={dc("space-y-5 border-t border-line pt-5", "space-y-2 border-t border-line pt-3")}>
-              <div className={dc("text-[12px]", "text-[11px]") + " font-extrabold uppercase tracking-wider text-graphite/50"}>Размеры</div>
-              {/* В компактном виде поля размеров встают по два в ряд — блок занимает вдвое меньше места по высоте */}
+              <div className={dc("text-[12px]", "text-[11px]") + " font-extrabold uppercase tracking-wider text-graphite/50"}>
+                {buildActive && perimeter ? "Выбранная стена" : "Размеры"}
+              </div>
+              {buildActive && perimeter ? (
+                /* В режиме «Построить» длина и высота принадлежат выбранной стене: они меняются
+                   кнопками «Стена 1», «Стена 2»… и «Высота» в плане фасада. */
+                <div className="rounded-xl border border-line bg-smoke/70 px-3 py-2.5" data-testid="siding-selected-wall-summary">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                    <div className="text-[13px] font-extrabold text-graphite">
+                      Стена {selectedWallIndex + 1} из {perimeterWalls.length}
+                    </div>
+                    <div className="text-[11.5px] font-semibold text-graphite/50 tabular">
+                      длина {m2(input.facadeLength)} м · высота {m2(input.facadeHeight)} м
+                    </div>
+                  </div>
+                  <div className="mt-1 text-[11px] font-medium leading-snug text-graphite/45">
+                    Стены и индивидуальные высоты — в «Плане фасада» справа. «Изменить периметр» открывает конструктор с прямыми углами 90°.
+                  </div>
+                </div>
+              ) : (
               <div className={cn(dense ? "grid grid-cols-2 gap-x-3 gap-y-2" : "space-y-5")}>
                 <SidingField
                   compact={dense}
@@ -1230,6 +1385,7 @@ export default function TestSidingCalculator({
                   </>
                 )}
               </div>
+              )}
               {/* Разделительная линия: под «Высота фасада» без фронтона, под «Смещение вершины» у фронтонов */}
               <div className={dc("border-t border-line pt-4", "border-t border-line pt-2")}>
                 <div className={dc("text-[12px]", "text-[11px]") + " font-extrabold uppercase tracking-wider text-graphite/50"}>Проёмы</div>
@@ -1239,7 +1395,7 @@ export default function TestSidingCalculator({
             {/* БЛОК: Редактор проёмов | ЗА ЧТО ОТВЕЧАЕТ: На стене — окна и двери; на отдельных фронтонах
                 («Фронтон», «Ломаный фронтон») — только окна, вписанные в контур кровли (дверь не добавляется).
                 Позволяет задавать ширину, высоту, положение и обрамление («J профиль» / «Околооконная + финиш») |
-                ОТКУДА ДАННЫЕ: Массив input.openings (на фронтонах видны только окна) | КАК ИЗМЕНИТЬ: Размеры новых
+                ОТКУДА ДАННЫЕ: Массив calc.openings (на фронтонах видны только окна) | КАК ИЗМЕНИТЬ: Размеры новых
                 проёмов при добавлении задаются в createOpening() в src/data/siding.ts */}
             <div>
               <div className={dc("mb-2.5", "mb-1.5") + " flex items-center justify-between gap-2"}>
@@ -1248,12 +1404,15 @@ export default function TestSidingCalculator({
                   {standaloneGable ? "Окна" : "Окна и двери"}
                 </div>
                 <span className="rounded-lg bg-smoke px-2 py-0.5 text-[11.5px] font-bold text-graphite/60">
-                  {(standaloneGable ? input.openings.filter((o) => o.kind === "window") : input.openings).length} шт
+                  {calc.openings.length} шт
                 </span>
               </div>
 
               <div className={dc("space-y-3", "space-y-2")}>
-                {(standaloneGable ? input.openings.filter((o) => o.kind === "window") : input.openings).map((o, i) => (
+                {calc.openings.map((o, i) => {
+                  const xRange = openingXRange(o);
+                  const maxY = openingMaxY(o);
+                  return (
                   <div key={o.id} className={dc("rounded-2xl border border-line bg-smoke/40 p-3.5", "rounded-xl border border-line bg-smoke/40 p-2.5")}>
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
@@ -1288,23 +1447,23 @@ export default function TestSidingCalculator({
                       <SidingField compact label={standaloneGable ? "От низа" : "От земли"} value={o.y} onChange={(v) => patchOpening(o.id, { y: v })} />
                     </div>
 
-                    {/* БЛОК: Бегунок положения проёма по фасаду | ЗА ЧТО ОТВЕЧАЕТ: Перемещает окно или дверь вдоль стены — тот же бегунок, что «Смещение вершины»: ползунок, подписи слева/справа и кнопка «По центру» | ОТКУДА ДАННЫЕ: Поле o.x | КАК ИЗМЕНИТЬ: Шаг бегунка задаётся в атрибуте step (0,01 м) */}
+                    {/* БЛОК: Горизонтальный бегунок проёма | ЗА ЧТО ОТВЕЧАЕТ: Перемещает окно или дверь вдоль фасада; у фронтона допустимый диапазон сужается между скатами | ОТКУДА ДАННЫЕ: Поле o.x и границы скатов (openingXRange) */}
                     <div className={dc("mt-3", "mt-2")}>
                       <div className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-graphite/45">
-                        Положение по фасаду
+                        Положение по фасаду горизонтально
                       </div>
                       <input
                         type="range"
-                        aria-label={`Положение ${o.kind === "window" ? "окна" : "двери"} по фасаду`}
+                        aria-label={`Положение ${o.kind === "window" ? "окна" : "двери"} по фасаду горизонтально`}
                         aria-valuetext={`${m2(o.x)} м от левого края`}
-                        min={0}
-                        max={openingMaxX(o)}
-                        step="0.01"
-                        value={Math.min(o.x, openingMaxX(o))}
+                        min={xRange.min}
+                        max={xRange.max}
+                        step={geometry && o.kind === "window" ? "0.001" : "0.01"}
+                        value={Math.max(xRange.min, Math.min(o.x, xRange.max))}
                         onChange={(event) => patchOpening(o.id, { x: Number(event.target.value) })}
                         className="pro-range"
                         style={{
-                          "--fill": `${openingMaxX(o) > 0 ? (o.x / openingMaxX(o)) * 100 : 0}%`,
+                          "--fill": `${xRange.max > xRange.min ? ((o.x - xRange.min) / (xRange.max - xRange.min)) * 100 : 0}%`,
                         } as React.CSSProperties}
                       />
                       {/* Расстояния до краёв — окна ввода того же размера, что кнопка «По центру» */}
@@ -1318,8 +1477,8 @@ export default function TestSidingCalculator({
                         />
                         <button
                           type="button"
-                          onClick={() => patchOpening(o.id, { x: openingCenterX(o) })}
-                          disabled={Math.abs(o.x - openingCenterX(o)) < 0.005}
+                          onClick={() => patchOpening(o.id, { x: (xRange.min + xRange.max) / 2 })}
+                          disabled={Math.abs(o.x - (xRange.min + xRange.max) / 2) < 0.005}
                           className="rounded-lg border border-line px-2.5 py-1 text-graphite transition-colors hover:bg-smoke disabled:opacity-40"
                         >
                           По центру
@@ -1333,6 +1492,33 @@ export default function TestSidingCalculator({
                         />
                       </div>
                     </div>
+
+                    {/* БЛОК: Вертикальный бегунок окна | ЗА ЧТО ОТВЕЧАЕТ: Перемещает окно вверх/вниз;
+                        на фасаде с прямым или ломаным фронтоном доходит до скатов и сдвигает окно внутрь контура.
+                        Двери остаются у низа стены. ОТКУДА ДАННЫЕ: Поле o.y и maxGableWindowY() */}
+                    {o.kind === "window" && (
+                      <div className={dc("mt-3", "mt-2")}>
+                        <div className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-graphite/45">
+                          Положение по фасаду вертикально
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Положение окна по фасаду вертикально"
+                          aria-valuetext={`${m2(o.y)} м ${standaloneGable ? "от основания фронтона" : "от земли"}`}
+                          min={0}
+                          max={maxY}
+                          step={geometry ? "0.001" : "0.01"}
+                          value={Math.min(o.y, maxY)}
+                          onChange={(event) => patchOpening(o.id, { y: Number(event.target.value) })}
+                          className="pro-range"
+                          style={{ "--fill": `${maxY > 0 ? (o.y / maxY) * 100 : 0}%` } as React.CSSProperties}
+                        />
+                        <div className="mt-1 flex items-center justify-between gap-2 text-[11px] font-semibold text-graphite/50 tabular">
+                          <span>{standaloneGable ? "От основания" : "От земли"} {m2(o.y)} м</span>
+                          <span>До верха {m2(Math.max(0, (geometry?.totalHeight ?? input.facadeHeight) - o.y - o.height))} м</span>
+                        </div>
+                      </div>
+                    )}
 
                     <div className={dc("mt-3", "mt-2")}>
                       <div className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-graphite/45">
@@ -1364,7 +1550,7 @@ export default function TestSidingCalculator({
                       </div>
                     </div>
                   </div>
-                ))}
+                ); })}
               </div>
 
               {standaloneGable ? (
@@ -1551,6 +1737,11 @@ export default function TestSidingCalculator({
                     <div className={dc("text-[13px]", "text-[12px]") + " flex items-center gap-2 font-extrabold"}>
                       <LayoutGrid size={15} strokeWidth={2.3} className="text-graphite/50" />
                       План фасада
+                      {buildActive && perimeter && (
+                        <span className="rounded bg-pro/20 px-1.5 py-px text-[10.5px] font-black text-graphite/75">
+                          {facadeLabel}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className={dc("gap-x-4 gap-y-1.5 text-[11.5px]", "gap-x-2.5 gap-y-1 text-[10.5px]") + " flex flex-wrap items-center font-semibold text-graphite/55"}>
@@ -1574,6 +1765,19 @@ export default function TestSidingCalculator({
                     </span>
                   </div>
                 </div>
+
+                {/* БЛОК: Кнопки стен и их высоты в плане фасада | ЗА ЧТО ОТВЕЧАЕТ: По кнопке на каждую стену
+                    периметра; у каждой своя кнопка «Высота» (по умолчанию 3 м) | ОТКУДА ДАННЫЕ: perimeterWalls */}
+                {buildActive && perimeter && perimeterWalls.length > 0 && (
+                  <SidingWallSwitcher
+                    walls={perimeterWalls}
+                    selected={selectedWallIndex}
+                    onSelect={selectPerimeterWall}
+                    onHeight={changeWallHeight}
+                    onEdit={openPerimeterBuilder}
+                    compact={dense}
+                  />
+                )}
 
                 {/* БЛОК: Смещение H-профиля | ЗА ЧТО ОТВЕЧАЕТ: Независимые варианты, активен ровно один:
                     «Самый выгодный» (автоподбор), «Симметрично» (зеркально), «Слева»/«Справа» (целые планки от края);
@@ -1885,6 +2089,19 @@ export default function TestSidingCalculator({
       </div>
 
       {/* БЛОК: Модальное окно полноэкранного просмотра плана фасада | ЗА ЧТО ОТВЕЧАЕТ: Открывается при клике на чертёж плана | ОТКУДА ДАННЫЕ: SidingPlanLightbox.tsx | КАК ИЗМЕНИТЬ: В файле src/components/SidingPlanLightbox.tsx */}
+      {/* БЛОК: Конструктор периметра фасада | ЗА ЧТО ОТВЕЧАЕТ: Строится только с поворотами на 90°;
+          после сохранения в плане появляются кнопки стен и индивидуальные высоты */}
+      <RoomBuilderModal
+        open={perimeterOpen}
+        initialContour={perimeterContour}
+        startFresh={!perimeter}
+        orthogonalOnly
+        title="Построение периметра фасада"
+        applyLabel="Сохранить периметр"
+        onApply={handlePerimeterApply}
+        onClose={() => setPerimeterOpen(false)}
+      />
+
       {planZoomed && (
         <SidingPlanLightbox
           calc={calc}

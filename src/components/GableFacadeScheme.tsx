@@ -142,7 +142,12 @@ export default function GableFacadeScheme({ calc, input, geometry, seams, svgRef
           </g>;
         })}
       </g>
-      <line x1={x(0)} y1={y(0)} x2={x(width)} y2={y(0)} stroke={scheme.trimEdge} strokeWidth="3" />
+      {/* На фасаде с фронтоном стартовая планка также прерывается под дверьми у пола. */}
+      {calc.startSegments.map(([from, to], index) => (
+        <line key={`start-${index}`} data-testid={`siding-start-${index}`}
+          x1={x(from / 1000)} y1={y(0)} x2={x(to / 1000)} y2={y(0)}
+          stroke={scheme.trimEdge} strokeWidth="3" />
+      ))}
       {wallHeight > 0 && ([input.leftEdge, input.rightEdge] as const).map((edge, index) => {
         const tone = getTrimColor(input, edge === "j" ? "jProfile" : edge === "inner" ? "innerCorner" : "outerCorner").scheme;
         return <line key={index} x1={x(index === 0 ? 0 : width)} y1={y(0)}

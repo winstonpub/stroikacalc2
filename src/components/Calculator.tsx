@@ -12,14 +12,14 @@ import { PriceStatusBar } from "./PriceStatusBar";
 import { useEffect, useMemo, useState } from "react";
 import { motion, useMotionValueEvent, useSpring } from "framer-motion";
 import {
-  Calculator as CalcIcon, Download, Info, MoveVertical, Palette,
+  Calculator as CalcIcon, Download, MoveVertical, Palette,
   PackagePlus, PenTool, RectangleHorizontal, Ruler, SquarePen, FileSpreadsheet,
   TriangleAlert, Printer, LayoutGrid, CornerDownRight,
   ChevronLeft, ChevronRight, Maximize2, X, Box,
 } from "lucide-react";
 import {
   CELL_SIZES, COLORS, GRILYATO_ALIGNMENT_LABELS,
-  GRILYATO_FLOOR_COLORS, GRILYATO_FLOOR_TYPES, GRILYATO_WALL_COLORS, HANGERS,
+  GRILYATO_FLOOR_COLORS, GRILYATO_FLOOR_TYPES, GRILYATO_WALL_COLORS, GRILYATO_WALL_TYPES, HANGERS,
   calcGrilyato, calcGrilyatoByPlan, fmt, fmt1, fmtMoney, fmtPrice,
   getGrilyatoFloorColor, getGrilyatoWallColor,
   type CalcInput, type Grilyato3DViewMode, type GrilyatoCalcMode, type GrilyatoExactView, type GrilyatoPlanOptions,
@@ -59,9 +59,9 @@ import {
   type Grilyato3DSurfaces,
 } from "../utils/calcStorage";
 import { useSiteSettings, type CalcOption } from "../data/siteSettings";
+import { usePlanStickyTop } from "../hooks/usePlanStickyTop";
 import { cn } from "../utils/cn";
 import { toHref } from "../utils/router";
-import { CompactViewToggle, useCompactView } from "./CalculatorCompactToggle";
 
 /* БЛОК: Поле ввода длины и ширины помещения (DimensionField)
  * ЗА ЧТО ОТВЕЧАЕТ: Позволяет вводить дробные метры как через запятую, так и через точку и мгновенно передаёт положительное число в расчёт.
@@ -300,9 +300,8 @@ export default function Calculator({
   background?: "smoke" | "white";
 } = {}) {
   const armstrong = mode === "armstrong";
-  const { compact: compactState, setCompact } = useCompactView(armstrong ? "armstrong:compact-view" : "grilyato:compact-view");
-  /* На странице «Грильято» компактный вид используется всегда — переключатель «Подробно» убран. */
-  const compact = armstrong ? compactState : true;
+  /* На страницах «Грильято» и «Армстронг» компактный вид используется всегда — переключатель «Подробно» убран. */
+  const compact = true;
   const dc = (normal: string, compactValue: string) => (compact ? compactValue : normal);
   const { prices, status, updatedAt, refreshing, refresh, changed, checkedCount } = usePrices(priceSheet);
 
@@ -377,6 +376,10 @@ export default function Calculator({
   const activeContour = roomType === "custom" ? customContour : null;
   const exactMode = calcMode === "exact";
   const show3D = exactMode && exactView === "3d";
+  /* БЛОК: Отступ закреплённого плана монтажа / 3D-вида от верха экрана | ЗА ЧТО ОТВЕЧАЕТ: В режиме
+     «Точный расчёт» правый блок закрепляется под шапкой при прокрутке — так же, как план фасада
+     на странице «Сайдинг» | ОТКУДА ДАННЫЕ: Высота шапки сайта (src/hooks/usePlanStickyTop.ts) */
+  const planStickyTop = usePlanStickyTop(exactMode);
   const selectedTile = getArmstrongTile(tileId);
   const selectedProfile = getArmstrongProfile(profileId);
   const selectedAngle = getArmstrongAngle(angleId);
@@ -644,7 +647,7 @@ export default function Calculator({
       data-calculator={armstrong ? "armstrong" : "grilyato"}
     >
       <div className="mx-auto max-w-[1400px] px-4 lg:px-8">
-        {/* БЛОК: Заголовок секции калькулятора и переключатель «Компактно / Подробно» | ЗА ЧТО ОТВЕЧАЕТ: Выводит надзаголовок системы, заголовок «Соберите свой потолок» и кнопку смены вида | ОТКУДА ДАННЫЕ: Флаг armstrong | КАК ИЗМЕНИТЬ: Поменяйте текст внутри <h2> */}
+        {/* БЛОК: Заголовок секции калькулятора и выбор способа расчёта | ЗА ЧТО ОТВЕЧАЕТ: Выводит надзаголовок системы, заголовок «Соберите свой потолок» и кнопки «Быстрый расчёт» / «Точный расчёт» | ОТКУДА ДАННЫЕ: Флаг armstrong | КАК ИЗМЕНИТЬ: Поменяйте текст внутри <h2> */}
         <motion.div
           initial={{ opacity: 0, y: 26 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -708,25 +711,7 @@ export default function Calculator({
                 </button>
               </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            {!compact && (
-              <div className="hidden items-center gap-2 text-[13px] font-semibold text-graphite/55 sm:flex">
-                <Info size={15} strokeWidth={2.3} className="text-graphite/40" />
-                Пересчёт мгновенный — меняйте параметры
-              </div>
-            )}
-            {armstrong && <CompactViewToggle compact={compact} onToggle={() => setCompact((v) => !v)} />}
-          </div>
         </motion.div>
-
-        {/* БЛОК: Быстрая подсказка о способе расчёта | ЗА ЧТО ОТВЕЧАЕТ: Одна строка под заголовком поясняет разницу «Быстрый» (формулы) и «Точный» (по плану монтажа) | КАК ИЗМЕНИТЬ: Текст меняется здесь */}
-        {armstrong && (
-          <p className={dc("mb-5 -mt-3 text-[12.5px] font-medium text-graphite/50", "mb-3 -mt-2 text-[11px] font-medium text-graphite/50")}>
-            {exactMode
-              ? "Точный расчёт: план монтажа по сетке 600×600 — плиты, несущие 3,7 м, поперечные 1,2 / 0,6 м, подвесы и угол считаются по схеме."
-              : "Быстрый расчёт: количество комплектующих считается по нормам расхода на 1 м²."}
-          </p>
-        )}
 
         <div className={cn("grid lg:grid-cols-[400px_minmax(0,1fr)] xl:grid-cols-[440px_minmax(0,1fr)] items-start", dc("gap-5", "gap-3"))}>
           {/* БЛОК: Левая панель параметров помещения и выбора материалов | ЗА ЧТО ОТВЕЧАЕТ: Ввод длины/ширины, карточки площади/периметра, переключатели комплектующих, подвеса и ползунок запаса | ОТКУДА ДАННЫЕ: Справочники src/data/grilyato.ts и src/data/armstrong.ts | КАК ИЗМЕНИТЬ: Состав вариантов меняется в файлах src/data/, подписи полей — здесь */}
@@ -841,20 +826,49 @@ export default function Calculator({
                 </div>
               )}
 
-              {/* БЛОК: Цвет стен и Пол (только в 3D-виде на страницах Грильято и Армстронг) — кружки цветов идентичны странице «Сайдинг» */}
+              {/* БЛОК: Стены и Пол (только в 3D-виде на страницах Грильято и Армстронг) | ЗА ЧТО ОТВЕЧАЕТ: Отделка стен
+                  («Кирпич», «Бетон», «Обои», «Краска») и цвет стен, покрытие и цвет пола в 3D-виде | ОТКУДА ДАННЫЕ:
+                  GRILYATO_WALL_TYPES, GRILYATO_WALL_COLORS, GRILYATO_FLOOR_TYPES, GRILYATO_FLOOR_COLORS из src/data/grilyato.ts |
+                  КАК ИЗМЕНИТЬ: Список кнопок и цветов — в src/data/grilyato.ts; кружки цветов идентичны странице «Сайдинг» */}
               {show3D && (
                 <>
                   <div data-testid={armstrong ? "armstrong-3d-wall-colors" : "grilyato-3d-wall-colors"}>
                     <div className="mb-1 flex items-baseline justify-between gap-2">
                       <span className="text-[11px] font-extrabold uppercase tracking-wider text-graphite/50">
-                        Цвет стен
+                        Стены
                       </span>
                       <span className="text-[10.5px] font-semibold text-graphite/45">
                         {selectedWallColor.name}
                       </span>
                     </div>
                     <div
-                      className="flex flex-wrap items-center gap-1 rounded-lg border border-line bg-white px-2 py-1.5 sm:gap-1.5"
+                      className="grid grid-cols-4 gap-1 rounded-xl bg-smoke p-1"
+                      role="group"
+                      aria-label="Отделка стен"
+                      data-testid={armstrong ? "armstrong-3d-wall-types" : "grilyato-3d-wall-types"}
+                    >
+                      {GRILYATO_WALL_TYPES.map((wt) => {
+                        const active = surfaces3D.wallType === wt.id;
+                        return (
+                          <button
+                            key={wt.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setSurfaces3D((p) => ({ ...p, wallType: wt.id }))}
+                            className={cn(
+                              "inline-flex min-h-7 items-center justify-center rounded-lg px-1.5 py-1 text-[11px] font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+                              active
+                                ? "bg-graphite text-white shadow-sm"
+                                : "text-graphite/65 hover:bg-white hover:text-graphite",
+                            )}
+                          >
+                            {wt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div
+                      className="mt-1.5 flex flex-wrap items-center gap-1 rounded-lg border border-line bg-white px-2 py-1.5 sm:gap-1.5"
                       role="radiogroup"
                       aria-label="Цвет стен"
                     >
@@ -1086,7 +1100,7 @@ export default function Calculator({
               </div>
             ) : (
             <>
-            {/* БЛОК: Выбор размера ячейки Грильято и превью чертежа | ЗА ЧТО ОТВЕЧАЕТ: Кнопки 50×50, 75×75, 100×100 и кликабельная схема кассеты | ОТКУДА ДАННЫЕ: CELL_SIZES из src/data/grilyato.ts и CellSchemePreview.tsx | КАК ИЗМЕНИТЬ: В src/data/grilyato.ts и src/components/CellScheme.tsx */}
+            {/* БЛОК: Выбор размера ячейки Грильято и превью чертежа | ЗА ЧТО ОТВЕЧАЕТ: Кнопки 50×50, 75×75, 100×100 и карточка со схемой кассеты: миниатюра того же размера, что фото в блоке «Профиль» на странице «Армстронг», подписи — справа от схемы | ОТКУДА ДАННЫЕ: CELL_SIZES из src/data/grilyato.ts и CellSchemePreview.tsx | КАК ИЗМЕНИТЬ: В src/data/grilyato.ts и src/components/CellScheme.tsx */}
             <div>
               <div className={dc("text-[13px] font-bold text-graphite/70 mb-2.5 flex items-center gap-1.5", "text-[11.5px] font-bold text-graphite/70 mb-1.5 flex items-center gap-1.5")}>
                 <SquarePen size={14} strokeWidth={2.4} className="text-graphite/40" />
@@ -1126,11 +1140,9 @@ export default function Calculator({
                 mm={input.cellMm}
                 colorId={input.colorId}
                 label={`${res.cell.label} мм`}
+                note={res.cell.note}
+                compact={compact}
               />
-
-              <div className={dc("mt-2 text-[12px] text-graphite/50 font-medium", "mt-1 text-[11px] text-graphite/50 font-medium")}>
-                {res.cell.note}
-              </div>
             </div>
 
             {/* БЛОК: Выбор цвета профилей Грильято | ЗА ЧТО ОТВЕЧАЕТ: Кнопки «Черный», «Белый», «Металлик» с кодами RAL | ОТКУДА ДАННЫЕ: COLORS из src/data/grilyato.ts | КАК ИЗМЕНИТЬ: В массиве COLORS в src/data/grilyato.ts */}
@@ -1228,14 +1240,21 @@ export default function Calculator({
             </div>
           </motion.div>
 
-          {/* БЛОК: Правая колонка с планом монтажа (в режиме «Точно»), итоговой карточкой и таблицей спецификации | ЗА ЧТО ОТВЕЧАЕТ: Показывает план монтажа над итогами, общую сумму сметы, цену за 1 м² и полный перечень товаров с артикулами и ценами | ОТКУДА ДАННЫЕ: Результат res из calcGrilyato / calcGrilyatoByPlan / calcArmstrong | КАК ИЗМЕНИТЬ: Подписи показателей меняются внутри соответствующих карточек ниже */}
-          <div className={dc("space-y-5 min-w-0", "space-y-3 min-w-0")}>
+          {/* БЛОК: Правая колонка в режиме «Точный расчёт» — закреплённый план монтажа или 3D-вид | ЗА ЧТО ОТВЕЧАЕТ: Как «План фасада» на странице «Сайдинг»: ячейка тянется на всю высоту левой колонки, а план (или 3D-вид) при прокрутке останавливается под шапкой и остаётся на виду, пока листаются настройки слева. «Итого материалы» и «Спецификация» при этом идут ниже на всю ширину | ОТКУДА ДАННЫЕ: exactRes.plan; отступ от шапки — planStickyTop; правила закрепления — класс .plan-sticky в src/index.css | КАК ИЗМЕНИТЬ: Содержимое карточек — в PlanPreview.tsx, ArmstrongPlanPreview.tsx, Grilyato3D.tsx и Armstrong3D.tsx */}
+          {exactMode && (
+          <div className="min-w-0 lg:self-stretch">
+          <div
+            className={cn("plan-sticky thin-scroll", dc("space-y-5", "space-y-3"))}
+            style={{ "--plan-sticky-top": `${planStickyTop}px` } as React.CSSProperties}
+            data-testid={armstrong ? "armstrong-sticky-preview" : "grilyato-sticky-preview"}
+          >
             {show3D && exactRes && armstrong && (
               <Armstrong3DPreview
                 input={input}
                 plan={exactRes.plan}
                 viewMode={viewMode3D}
                 onChangeViewMode={setViewMode3D}
+                wallType={surfaces3D.wallType}
                 wallColorId={surfaces3D.wallColorId}
                 floorType={surfaces3D.floorType}
                 floorColorId={surfaces3D.floorColorId}
@@ -1250,6 +1269,7 @@ export default function Calculator({
                 plan={exactRes.plan}
                 viewMode={viewMode3D}
                 onChangeViewMode={setViewMode3D}
+                wallType={surfaces3D.wallType}
                 wallColorId={surfaces3D.wallColorId}
                 floorType={surfaces3D.floorType}
                 floorColorId={surfaces3D.floorColorId}
@@ -1284,7 +1304,15 @@ export default function Calculator({
                 compact={compact}
               />
             )}
+          </div>
+          </div>
+          )}
 
+          {/* БЛОК: Итоговая карточка и таблица спецификации | ЗА ЧТО ОТВЕЧАЕТ: Общая сумма сметы, цена за 1 м² и полный перечень товаров с артикулами и ценами. В режиме «Быстрый расчёт» блок стоит в правой колонке, в режиме «Точный расчёт» — ниже калькулятора и плана на всю ширину (как на странице «Сайдинг») | ОТКУДА ДАННЫЕ: Результат res из calcGrilyato / calcGrilyatoByPlan / calcArmstrong | КАК ИЗМЕНИТЬ: Подписи показателей меняются внутри соответствующих карточек ниже */}
+          <div
+            className={cn("min-w-0", dc("space-y-5", "space-y-3"), exactMode && "lg:col-span-2")}
+            data-testid={armstrong ? "armstrong-calc-results" : "grilyato-calc-results"}
+          >
             <motion.div
               initial={{ opacity: 0, y: 30 }}
               whileInView={{ opacity: 1, y: 0 }}

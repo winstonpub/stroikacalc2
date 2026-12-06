@@ -38,7 +38,6 @@ import {
 } from "../data/roofShapes";
 import { printRoofLayoutOverlay } from "../utils/printRoofLayout";
 import { cn } from "../utils/cn";
-import { CompactViewToggle, useCompactView } from "./CalculatorCompactToggle";
 
 /* БЛОК: Вспомогательные форматтеры чисел, склонение слов и стартовые размеры кровли (DEFAULT_ROOF)
  * ЗА ЧТО ОТВЕЧАЕТ: Переводит метры в миллиметры, склоняет слово «полоса» в подсказках и задаёт исходный скат 10 × 6 м при открытии калькулятора.
@@ -1602,7 +1601,12 @@ export function RoofCalculator({
     }
   });
   const [presetId, setPresetId] = useState<string | null>(null);
-  const { compact, setCompact, dc } = useCompactView("roof:compact-view");
+  /* БЛОК: Вид калькулятора (compact, dc) | ЗА ЧТО ОТВЕЧАЕТ: Калькулятор кровли всегда показывается в компактном виде —
+     кнопка «Подробно» убрана, а сохранённый раньше выбор просторного вида больше не учитывается.
+     dc — помощник, который подставляет компактные классы отступов | КАК ИЗМЕНИТЬ: Размеры и отступы —
+     второй (компактный) набор классов в dc("обычный", "компактный") */
+  const compact = true;
+  const dc = (normal: string, compactValue: string) => (compact ? compactValue : normal);
 
   const shape = shapes.shape;
   const geometry = useMemo(
@@ -1761,7 +1765,7 @@ export function RoofCalculator({
       data-calculator="roof"
     >
       <div className="mx-auto max-w-[1400px] px-4 lg:px-8">
-        {/* БЛОК: Заголовок секции калькулятора кровли и переключатель «Компактно / Подробно» | ОТКУДА ДАННЫЕ: Пропсы eyebrow и title (задаются в src/pages/RoofPage.tsx) */}
+        {/* БЛОК: Заголовок секции калькулятора кровли | ОТКУДА ДАННЫЕ: Пропсы eyebrow и title (задаются в src/pages/RoofPage.tsx) */}
         <motion.div
           initial={{ opacity: 0, y: 22 }}
           animate={{ opacity: 1, y: 0 }}
@@ -1777,7 +1781,6 @@ export function RoofCalculator({
                 {title}
               </h2>
             </div>
-            <CompactViewToggle compact={compact} onToggle={() => setCompact((v) => !v)} />
           </div>
         </motion.div>
 

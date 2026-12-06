@@ -544,7 +544,7 @@ export function buildArmstrongPlan(
         angleSaved: anglePack.saved,
         totalSaved,
         lightCount: lights.length,
-        lightHangers: lights.length * 4,
+        lightHangers: 0,
       },
     };
   }
@@ -670,7 +670,7 @@ export function buildArmstrongPlan(
       angleSaved: anglePack.saved,
       totalSaved,
       lightCount: lights.length,
-      lightHangers: lights.length * 4,
+      lightHangers: 0,
     },
   };
 }
@@ -703,9 +703,8 @@ export function calcArmstrongByPlan(
   const c = plan.counts;
   const area = plan.areaM2;
   const perimeter = plan.perimeterM;
-  /* Светильники 600×600 заменяют плиту в ячейке и подвешиваются на 4 подвеса. */
+  /* Светильники 600×600 заменяют целую плиту в ячейке; дополнительные подвесы для них не учитываются. */
   const lightCount = c.lightCount;
-  const lightHangers = c.lightHangers;
   const lightSuffix = lightCount > 0 ? ` · −${fmt.format(lightCount)} под светильники` : "";
 
   const tilePieces = withSpare(Math.max(0, c.totalModules - lightCount), pct);
@@ -714,7 +713,7 @@ export function calcArmstrongByPlan(
   const mainQty = withSpare(c.g24, pct);
   const cross12Qty = withSpare(c.g12, pct);
   const cross06Qty = withSpare(c.g06, pct);
-  const hangQty = withSpare(c.hang, pct) + lightHangers;
+  const hangQty = withSpare(c.hang, pct);
   const angleQty = withSpare(c.angle, pct);
 
   const spareSuffix = (base: number, final: number) => (pct > 0 && final !== base ? ` · по плану ${fmt.format(base)} + запас ${pct}%` : "");
@@ -790,7 +789,7 @@ export function calcArmstrongByPlan(
       sum: 0,
       missing: false,
       infoOnly: true,
-      note: `по плану монтажа · +${fmt.format(lightHangers)} подвесов, −${fmt.format(lightCount)} плит`,
+      note: `по плану монтажа · −${fmt.format(lightCount)} плит`,
     });
   }
 

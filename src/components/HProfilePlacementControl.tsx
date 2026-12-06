@@ -2,14 +2,14 @@
  * ФАЙЛ: src/components/HProfilePlacementControl.tsx — Смещение H-профиля в блоке «План фасада»
  * ЗА ЧТО ОТВЕЧАЕТ: Независимые кнопки раскладки вертикальных стыков панелей, активна ровно одна:
  *   «Самый выгодный» — автоподбор с минимумом панелей и остатков; «Симметрично» — зеркально от центра;
- *   «От центра» (только страница «Тест») — H-профиль ровно по центру, панели идут от него в обе стороны;
+ *   «От центра» — H-профиль ровно по центру; «От центра 2» — целая панель по центру;
  *   «Слева» — целые планки 3 м от левого края; «Справа» — зеркально от правого края.
  * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Активный вариант value и список кнопок options из src/data/testFacade.ts.
  * КАК ИЗМЕНИТЬ: Подписи и подсказки кнопок — в H_PROFILE_PLACEMENTS и H_PROFILE_PLACEMENT_CENTER
  *   (src/data/testFacade.ts); значки кнопок — в PLACEMENT_ICONS ниже.
  * ========================================================================= */
 
-import { AlignLeft, AlignRight, Coins, Columns2, UnfoldHorizontal } from "lucide-react";
+import { AlignLeft, AlignRight, Coins, Columns2, RectangleHorizontal, UnfoldHorizontal } from "lucide-react";
 import { H_PROFILE_PLACEMENTS, type HProfilePlacement } from "../data/testFacade";
 import { cn } from "../utils/cn";
 
@@ -17,6 +17,7 @@ const PLACEMENT_ICONS: Record<HProfilePlacement, typeof Coins> = {
   optimal: Coins,
   symmetric: Columns2,
   center: UnfoldHorizontal,
+  "center-panel": RectangleHorizontal,
   left: AlignLeft,
   right: AlignRight,
 };

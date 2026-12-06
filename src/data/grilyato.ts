@@ -333,6 +333,22 @@ export const GRILYATO_WALL_COLORS: readonly GrilyatoSurfaceColor[] = [
 ];
 export const DEFAULT_GRILYATO_WALL_COLOR = GRILYATO_WALL_COLORS[0].id;
 
+/* БЛОК: Отделка стен в 3D-виде (GRILYATO_WALL_TYPES)
+ * ЗА ЧТО ОТВЕЧАЕТ: Кнопки «Кирпич», «Бетон», «Обои», «Краска» в блоке «Стены» на страницах «Грильято»
+ *   и «Армстронг». Отделка меняет рисунок стен в 3D-виде, цвет стен выбирается кружками ниже.
+ * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Задано прямо здесь; сам рисунок строит src/components/WallFinish3D.ts.
+ * КАК ИЗМЕНИТЬ: Подпись кнопки — поле label; порядок кнопок — порядок строк в списке.
+ *   Отделка по умолчанию — DEFAULT_GRILYATO_WALL_TYPE («Краска» — ровная стена без рисунка). */
+export type GrilyatoWallType = "brick" | "concrete" | "wallpaper" | "paint";
+
+export const GRILYATO_WALL_TYPES: readonly { id: GrilyatoWallType; label: string }[] = [
+  { id: "brick", label: "Кирпич" },
+  { id: "concrete", label: "Бетон" },
+  { id: "wallpaper", label: "Обои" },
+  { id: "paint", label: "Краска" },
+];
+export const DEFAULT_GRILYATO_WALL_TYPE: GrilyatoWallType = "paint";
+
 export type GrilyatoFloorType = "laminate" | "tile" | "concrete";
 
 export const GRILYATO_FLOOR_TYPES: readonly { id: GrilyatoFloorType; label: string }[] = [

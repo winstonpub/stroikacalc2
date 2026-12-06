@@ -6,6 +6,7 @@ import {
   calcSiding,
   getVisibleSidingRects,
   rowSegments,
+  startSegmentsMm,
   type FacadeOpening,
   type SidingInput,
 } from "../src/data/siding";
@@ -41,6 +42,24 @@ test("a door removes full rows but not the partially intersected row above it", 
   const openings = [opening({ kind: "door", y: 0, height: 2.1 })];
   assert.deepEqual(rowSegments(3000, 1827, 2030, openings), [[0, 900], [2100, 3000]]);
   assert.deepEqual(rowSegments(3000, 2030, 2233, openings), [[0, 3000]]);
+});
+
+test("the starter strip stops at floor-level doors, including overlapping doors", () => {
+  const doors = [
+    opening({ id: "d1", kind: "door", x: 1, width: 0.9, y: 0 }),
+    opening({ id: "d2", kind: "door", x: 1.5, width: 0.7, y: 0 }),
+  ];
+  assert.deepEqual(startSegmentsMm(3800, doors), [[0, 1000], [2200, 3800]]);
+  assert.deepEqual(startSegmentsMm(3800, [opening({ kind: "window", x: 1, y: 0 })]), [[0, 3800]], "windows do not interrupt the starter strip");
+  assert.deepEqual(startSegmentsMm(3800, [opening({ kind: "door", x: 1, y: 0.1 })]), [[0, 3800]], "raised doors do not interrupt the starter strip");
+
+  const result = calcSiding(facade({ facadeLength: 3.8, sparePct: 0, openings: [opening({ kind: "door", x: 2.7, width: 0.8, y: 0 })] }));
+  assert.deepEqual(result.startSegments, [[0, 2700], [3500, 3800]]);
+  assert.equal(result.startLengthMm, 3000);
+  assert.equal(result.table.find((r) => r.key === "start")?.qty, 1, "offcuts can be used on the other side of the door");
+  assert.match(result.table.find((r) => r.key === "start")?.note ?? "", /без участков под дверями/);
+  const whole = calcSiding(facade({ facadeLength: 3.8, sparePct: 0 }));
+  assert.equal(whole.table.find((r) => r.key === "start")?.qty, 2);
 });
 
 test("an opening wholly inside one row still needs the complete panel", () => {

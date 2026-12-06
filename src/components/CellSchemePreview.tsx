@@ -1,26 +1,33 @@
 /* ============================================================================
  * ФАЙЛ: src/components/CellSchemePreview.tsx — Миниатюра схемы кассеты Грильято с увеличением
- * ЗА ЧТО ОТВЕЧАЕТ: Выводит под кнопками выбора размера ячейки в калькуляторе Грильято карточку с техническим чертежом кассеты и по клику разворачивает его на весь экран.
- * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Получает выбранный размер ячейки mm, цвет профилей colorId и подпись label из src/components/Calculator.tsx, а сам чертёж рисует компонент CellScheme из src/components/CellScheme.tsx.
- * КАК ИЗМЕНИТЬ: Подпись «Схема ячейки» внизу миниатюры и оформление полноэкранного диалога меняются прямо здесь; сам векторный чертёж — в src/components/CellScheme.tsx.
+ * ЗА ЧТО ОТВЕЧАЕТ: Выводит под кнопками выбора размера ячейки в калькуляторе Грильято карточку: слева — миниатюра технического чертежа кассеты (того же размера, что фото в блоке «Профиль» на странице «Армстронг»), справа — подписи «Схема ячейки», размер и пояснение. По клику чертёж разворачивается на весь экран.
+ * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Получает выбранный размер ячейки mm, цвет профилей colorId, подпись label и пояснение note из src/components/Calculator.tsx, а сам чертёж рисует компонент CellScheme из src/components/CellScheme.tsx.
+ * КАК ИЗМЕНИТЬ: Подпись «Схема ячейки» справа от миниатюры и оформление полноэкранного диалога меняются прямо здесь; размер миниатюры — классы w-[88px] / w-[132px]; сам векторный чертёж — в src/components/CellScheme.tsx.
  * ========================================================================= */
 
 import { useEffect, useState } from "react";
 import { Maximize2, X } from "lucide-react";
 import { CellScheme } from "./CellScheme";
+import { cn } from "../utils/cn";
 
 /* БЛОК: Компонент превью и полноэкранного окна схемы ячейки (CellSchemePreview)
  * ЗА ЧТО ОТВЕЧАЕТ: При смене размера или цвета сбрасывает зум, а при открытии на весь экран блокирует прокрутку страницы и закрывает окно по клавише Escape или клику по фону.
- * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Пропсы mm, colorId, label и дочерний чертёж <CellScheme />.
+ * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Пропсы mm, colorId, label, note (пояснение справа от схемы), compact (уплотнённый вид калькулятора) и дочерний чертёж <CellScheme />.
  * КАК ИЗМЕНИТЬ: Максимальная ширина увеличенного чертежа задана классом max-w-[900px]. */
 export default function CellSchemePreview({
   mm,
   colorId,
   label,
+  note,
+  compact = false,
 }: {
   mm: number;
   colorId: string;
   label: string;
+  /** Пояснение к выбранной ячейке — выводится справа от схемы, под размером. */
+  note?: string;
+  /** Уплотнённый вид: миниатюра 88 px, как у фото комплектующих на странице «Армстронг». */
+  compact?: boolean;
 }) {
   const [zoomed, setZoomed] = useState(false);
 
@@ -42,28 +49,47 @@ export default function CellSchemePreview({
 
   return (
     <>
-      {/* БЛОК: Компактная карточка схемы в левой панели калькулятора | ЗА ЧТО ОТВЕЧАЕТ: Кликабельное превью чертежа с подписью размера внизу | ОТКУДА ДАННЫЕ: <CellScheme /> и строка label | КАК ИЗМЕНИТЬ: Текст «Схема ячейки» меняется в нижнем <span> */}
-      <div className="mt-3 overflow-hidden rounded-xl border border-line bg-white">
-        <button
-          type="button"
-          onClick={() => setZoomed(true)}
-          title="Открыть схему на весь экран"
-          aria-label={`Открыть схему ячейки ${label} на весь экран`}
-          className="group relative block w-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-pro"
-        >
-          <CellScheme
-            key={`${mm}-${colorId}`}
-            mm={mm}
-            colorId={colorId}
-            className="block h-auto w-full animate-scheme-in p-2"
-          />
-          <span className="pointer-events-none absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-lg bg-white/90 text-graphite/60 opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
-            <Maximize2 size={14} strokeWidth={2.2} />
-          </span>
-        </button>
-        <div className="flex items-center justify-between border-t border-line bg-smoke px-3 py-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-graphite/45">Схема ячейки</span>
-          <span className="text-right text-[12px] font-extrabold text-graphite">{label}</span>
+      {/* БЛОК: Карточка схемы в левой панели калькулятора | ЗА ЧТО ОТВЕЧАЕТ: Слева — кликабельная миниатюра чертежа (размером как фото в блоке «Профиль» на странице «Армстронг»), справа — подпись «Схема ячейки», размер ячейки и пояснение | ОТКУДА ДАННЫЕ: <CellScheme />, строки label и note | КАК ИЗМЕНИТЬ: Текст «Схема ячейки» меняется в верхнем <div> справа; размер миниатюры — классы w-[88px] / w-[132px] */}
+      <div
+        className={cn("overflow-hidden rounded-xl border border-line bg-white", compact ? "mt-2" : "mt-3")}
+        data-testid="grilyato-cell-scheme-card"
+      >
+        <div className={cn("flex items-stretch gap-2", compact ? "p-1.5" : "p-2")}>
+          <button
+            type="button"
+            onClick={() => setZoomed(true)}
+            title="Открыть схему на весь экран"
+            aria-label={`Открыть схему ячейки ${label} на весь экран`}
+            className={cn(
+              "group relative block shrink-0 cursor-zoom-in overflow-hidden rounded-lg border border-line bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+              compact ? "w-[88px]" : "w-[132px]",
+            )}
+          >
+            <CellScheme
+              key={`${mm}-${colorId}`}
+              mm={mm}
+              colorId={colorId}
+              className="block aspect-square h-auto w-full animate-scheme-in transition-transform duration-300 group-hover:scale-[1.04]"
+            />
+            <span className="pointer-events-none absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-md bg-white/90 text-graphite/60 opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
+              <Maximize2 size={12} strokeWidth={2.2} />
+            </span>
+          </button>
+
+          {/* Подписи справа от схемы: название, размер ячейки и пояснение */}
+          <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 py-0.5">
+            <div className="min-w-0">
+              <div className="text-[10.5px] font-bold uppercase tracking-wider text-graphite/45">Схема ячейки</div>
+              <div className="mt-0.5 truncate text-[12.5px] font-extrabold text-graphite" title={label}>
+                {label}
+              </div>
+            </div>
+            {note && (
+              <div className={cn("font-medium leading-snug text-graphite/50", compact ? "text-[11px]" : "text-[12px]")}>
+                {note}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

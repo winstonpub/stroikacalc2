@@ -10,14 +10,17 @@ import {
   DEFAULT_GRILYATO_FLOOR_TYPE,
   DEFAULT_GRILYATO_PLAN_OPTIONS,
   DEFAULT_GRILYATO_WALL_COLOR,
+  DEFAULT_GRILYATO_WALL_TYPE,
   GRILYATO_FLOOR_COLORS,
   GRILYATO_WALL_COLORS,
+  GRILYATO_WALL_TYPES,
   type CalcInput,
   type Grilyato3DViewMode,
   type Grilyato3DZoom,
   type GrilyatoCalcMode,
   type GrilyatoExactView,
   type GrilyatoFloorType,
+  type GrilyatoWallType,
   type GrilyatoPlanOptions,
 } from "../data/grilyato";
 import {
@@ -147,16 +150,24 @@ export function saveGrilyato3DZoom(zoom: Grilyato3DZoom): void {
 }
 
 export interface Grilyato3DSurfaces {
+  /** Отделка стен: кирпич, бетон, обои или краска (кнопки в блоке «Стены»). */
+  wallType: GrilyatoWallType;
   wallColorId: string;
   floorType: GrilyatoFloorType;
   floorColorId: string;
 }
 
 export const DEFAULT_GRILYATO_3D_SURFACES: Grilyato3DSurfaces = {
+  wallType: DEFAULT_GRILYATO_WALL_TYPE,
   wallColorId: DEFAULT_GRILYATO_WALL_COLOR,
   floorType: DEFAULT_GRILYATO_FLOOR_TYPE,
   floorColorId: DEFAULT_GRILYATO_FLOOR_COLOR,
 };
+
+/** Отделка стен из памяти браузера; у прежних посетителей её ещё нет — тогда «Краска», как было раньше. */
+function parseWallType(value: unknown): GrilyatoWallType {
+  return GRILYATO_WALL_TYPES.find((t) => t.id === value)?.id ?? DEFAULT_GRILYATO_WALL_TYPE;
+}
 
 export function loadGrilyato3DSurfaces(): Grilyato3DSurfaces {
   try {
@@ -171,7 +182,7 @@ export function loadGrilyato3DSurfaces(): Grilyato3DSurfaces {
     const floorColorId = GRILYATO_FLOOR_COLORS.some((c) => c.id === parsed.floorColorId)
       ? String(parsed.floorColorId)
       : DEFAULT_GRILYATO_FLOOR_COLOR;
-    return { wallColorId, floorType, floorColorId };
+    return { wallType: parseWallType(parsed.wallType), wallColorId, floorType, floorColorId };
   } catch {
     return DEFAULT_GRILYATO_3D_SURFACES;
   }
@@ -500,7 +511,7 @@ export function loadArmstrong3DSurfaces(): Grilyato3DSurfaces {
     const wallColorId = GRILYATO_WALL_COLORS.some((c) => c.id === parsed.wallColorId) ? String(parsed.wallColorId) : DEFAULT_GRILYATO_WALL_COLOR;
     const floorType: GrilyatoFloorType = parsed.floorType === "tile" || parsed.floorType === "concrete" ? parsed.floorType : "laminate";
     const floorColorId = GRILYATO_FLOOR_COLORS.some((c) => c.id === parsed.floorColorId) ? String(parsed.floorColorId) : DEFAULT_GRILYATO_FLOOR_COLOR;
-    return { wallColorId, floorType, floorColorId };
+    return { wallType: parseWallType(parsed.wallType), wallColorId, floorType, floorColorId };
   } catch {
     return DEFAULT_GRILYATO_3D_SURFACES;
   }

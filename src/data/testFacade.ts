@@ -18,6 +18,7 @@ import {
   openingLetter,
   openingPerimeterMm,
   rowSegments,
+  startSegmentsMm,
   type FacadeOpening,
   type PanelCut,
   type SidingCalc,
@@ -28,13 +29,14 @@ import {
 export type TestFacadeMode = "side" | "side-gable" | "gable" | "broken-gable";
 
 /** Раскладка вертикальных стыков H-профиля: независимые варианты, активен ровно один
- *  (четыре на странице «Сайдинг», на странице «Тест» дополнительно «От центра»).
+ *  (в плане фасада доступны также два варианта раскладки от центра).
  *  «Самый выгодный» — автоматический подбор (сетка слева, сетка справа, симметрия, равномерная)
  *  по минимуму закупаемых панелей; «Симметрично» — зеркально от центра;
  *  «От центра» — H-профиль ровно по центру фасада, от него целые планки 3 м в обе стороны;
+ *  «От центра 2» — целая панель 3 м по центру, от её краёв панели идут в обе стороны;
  *  «Слева» — целые планки 3 м от левого края, подрезка справа;
  *  «Справа» — зеркально: целые планки от правого края, подрезка слева. */
-export type HProfilePlacement = "optimal" | "symmetric" | "center" | "left" | "right";
+export type HProfilePlacement = "optimal" | "symmetric" | "center" | "center-panel" | "left" | "right";
 
 export const H_PROFILE_PLACEMENTS: { id: HProfilePlacement; label: string; hint: string }[] = [
   { id: "optimal", label: "Самый выгодный", hint: "Автоподбор: из вариантов «Симметрично», «Слева» и «Справа» выбирается самый дешёвый." },
@@ -43,10 +45,9 @@ export const H_PROFILE_PLACEMENTS: { id: HProfilePlacement; label: string; hint:
   { id: "right", label: "Справа", hint: "Цельные планки начинаются от правого края, подрезка уходит влево." },
 ];
 
-/* БЛОК: Кнопки смещения H-профиля для страницы «Тест» (TEST_H_PROFILE_PLACEMENTS)
- * ЗА ЧТО ОТВЕЧАЕТ: Те же четыре варианта, что на странице «Сайдинг», плюс кнопка «От центра» сразу после
- *   «Симметрично»: H-профиль ставится ровно по центру фасада, остальные стыки идут от него через длину
- *   панели (3 м) в обе стороны, подрезка уходит к краям.
+/* БЛОК: Расширенные кнопки смещения H-профиля (TEST_H_PROFILE_PLACEMENTS)
+ * ЗА ЧТО ОТВЕЧАЕТ: После «Симметрично» добавляет «От центра» (шов по центру)
+ *   и «От центра 2» (целая панель по центру). Подрезка уходит к краям фасада.
  * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Список H_PROFILE_PLACEMENTS выше.
  * КАК ИЗМЕНИТЬ: Подпись и подсказка кнопки — в H_PROFILE_PLACEMENT_CENTER. Чтобы кнопка появилась и на
  *   странице «Сайдинг», включите centerPlacement в VARIANT_FEATURES (src/components/TestSidingCalculator.tsx). */
@@ -56,8 +57,14 @@ export const H_PROFILE_PLACEMENT_CENTER: { id: HProfilePlacement; label: string;
   hint: "H профиль стоит ровно по центру фасада, панели раскладываются от него в обе стороны.",
 };
 
+export const H_PROFILE_PLACEMENT_CENTER_PANEL: { id: HProfilePlacement; label: string; hint: string } = {
+  id: "center-panel",
+  label: "От центра 2",
+  hint: "Целая панель 3 м расположена по центру фасада, остальные панели идут от неё в обе стороны. Подрезка у краёв.",
+};
+
 export const TEST_H_PROFILE_PLACEMENTS: { id: HProfilePlacement; label: string; hint: string }[] =
-  H_PROFILE_PLACEMENTS.flatMap((item) => (item.id === "symmetric" ? [item, H_PROFILE_PLACEMENT_CENTER] : [item]));
+  H_PROFILE_PLACEMENTS.flatMap((item) => (item.id === "symmetric" ? [item, H_PROFILE_PLACEMENT_CENTER, H_PROFILE_PLACEMENT_CENTER_PANEL] : [item]));
 
 export const TEST_FACADE_MODES = [
   { id: "side", label: "Одна сторона" },
@@ -280,10 +287,11 @@ export function sanitizeTestFacade(raw: unknown): TestFacadeSettings {
   };
 }
 
-/** Миграция раскладки: новый формат — одно поле из четырёх (без hAlign); старый формат (placement + align)
+/** Миграция раскладки: новый формат — одно поле (без hAlign); старый формат (placement + align)
  *  маппится без смены швов: symmetric → «Симметрично», optimal+right → «Справа»,
  *  остальное (включая optimal+left по умолчанию) → «Самый выгодный». */
 function sanitizeHPlacement(rawPlacement: unknown, rawAlign: unknown): HProfilePlacement {
+  if (rawPlacement === "center-panel") return rawPlacement;
   const hasAlign = rawAlign === "left" || rawAlign === "right";
   if (!hasAlign) {
     if (
@@ -481,25 +489,45 @@ function facadeHeightMm(input: SidingInput, geometry: GableGeometry | null): num
 }
 
 /* БЛОК: Проёмы с учётом формы (facadeOpenings, clampGableOpening)
- * ЗА ЧТО ОТВЕЧАЕТ: У фасада со стеной окна и двери остаются в прямоугольной части стены.
- *   У отдельных фронтонов («Фронтон», «Ломаный фронтон») дверей нет — показываются только окна,
- *   вписанные в контур кровли (треугольник или ломаная из пяти точек).
+ * ЗА ЧТО ОТВЕЧАЕТ: На фасаде с фронтоном двери остаются в стене, а окна можно поднимать на фронтон.
+ *   У отдельных фронтонов («Фронтон», «Ломаный фронтон») дверей нет — показываются только окна.
+ *   Все окна вписываются в контур скатов (треугольник или ломаная из пяти точек).
  * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Ввод пользователя и геометрия из getGableGeometry().
  * КАК ИЗМЕНИТЬ: Минимальный размер проёма 0,1 м задан в clampOpening (src/data/siding.ts). */
 function facadeOpenings(input: SidingInput, geometry: GableGeometry | null): FacadeOpening[] {
   if (geometry && geometry.mode !== "side-gable") {
     const width = geometry.width;
-    const height = Math.max(0.1, geometry.gableHeight);
     return input.openings
       .filter((opening) => opening.kind === "window")
-      .map((opening) => clampGableOpening(opening, geometry, clampOpening(opening, width, height)));
+      .map((opening) => clampGableOpening(opening, geometry, clampOpening(opening, width, geometry.totalHeight)));
   }
   const width = facadeLengthMm(input, geometry) / 1000;
-  const height = Math.max(0.1, geometry ? geometry.wallHeight : facadeHeightMm(input, geometry) / 1000);
-  return input.openings.map((opening) => clampOpening(opening, width, height));
+  const wallHeight = Math.max(0.1, geometry ? geometry.wallHeight : facadeHeightMm(input, geometry) / 1000);
+  return input.openings.map((opening) =>
+    geometry && opening.kind === "window"
+      ? clampGableOpening(opening, geometry, clampOpening(opening, width, geometry.totalHeight))
+      : clampOpening(opening, width, wallHeight),
+  );
 }
 
-/** Вписывает окно в контур отдельного фронтона.
+/** Максимальная высота низа окна данного размера, при которой оно помещается между скатами. */
+export function maxGableWindowY(geometry: GableGeometry, width: number, height: number): number {
+  const fits = (y: number) => {
+    const [left, right] = gableSpanAtHeight(geometry, Math.min(geometry.totalHeight, y + height));
+    return right - left >= width - 0.0005;
+  };
+  if (!fits(0)) return 0;
+  let low = 0;
+  let high = Math.max(0, geometry.totalHeight - height);
+  for (let i = 0; i < 24; i++) {
+    const mid = (low + high) / 2;
+    if (fits(mid)) low = mid;
+    else high = mid;
+  }
+  return Math.max(0, Math.floor(low * 1000) / 1000);
+}
+
+/** Вписывает окно в контур отдельного фронтона или фасада с фронтоном.
  *  Сначала пытаемся сохранить ширину: если верх окна упирается в узкое место у вершины,
  *  уменьшаем высоту до уровня, где скаты ещё пропускают заданную ширину. Если окно шире
  *  доступного пролёта даже у основания, уменьшаем уже ширину. Положение x сдвигаем внутрь
@@ -509,9 +537,10 @@ export function clampGableOpening(
   geometry: GableGeometry,
   fallback?: FacadeOpening,
 ): FacadeOpening {
-  const base = fallback ?? clampOpening(opening, geometry.width, Math.max(0.1, geometry.gableHeight));
-  const H = Math.max(0.1, geometry.gableHeight);
-  const y = Math.min(Math.max(0, base.y), H - 0.1);
+  const base = fallback ?? clampOpening(opening, geometry.width, geometry.totalHeight);
+  const H = Math.max(0.1, geometry.totalHeight);
+  // When moving vertically, retain the window's size and shift it inside the roof slopes.
+  const y = Math.min(Math.max(0, base.y), maxGableWindowY(geometry, base.width, base.height), H - 0.1);
   let height = Math.min(base.height, H - y);
   let width = base.width;
 
@@ -556,6 +585,7 @@ export function clampGableOpening(
  *   «Справа» — зеркально: целые планки от правого края, подрезка слева;
  *   «Симметрично» — одинаковые подрезы с двух сторон, центр зеркален;
  *   «От центра» (страница «Тест») — H-профиль ровно по центру фасада, от него стыки через 3 м в обе стороны.
+ *   «От центра 2» — целая панель 3 м по центру, стыки идут от её краёв в обе стороны.
  *   Возвращает позиции швов в мм.
  * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Длину фасада в мм и вариант placement.
  * КАК ИЗМЕНИТЬ: Длина панели берётся из SIDING_ELEMENTS.panel.length. */
@@ -575,6 +605,14 @@ export function getSeamRule(lengthMm: number, placement: HProfilePlacement): num
   }
 
   if (L <= panelLen) return [];
+
+  if (placement === "center-panel") {
+    const left = (L - panelLen) / 2;
+    const seams: number[] = [];
+    for (let x = left; x > 0; x -= panelLen) seams.push(x);
+    for (let x = left + panelLen; x < L; x += panelLen) seams.push(x);
+    return seams.sort((a, b) => a - b);
+  }
 
   if (placement === "right") {
     const seams: number[] = [];
@@ -778,6 +816,8 @@ export function calcTestFacade(
   const wallH = geometry ? Math.round(geometry.wallHeight * 1000) : H;
   const seams = seamsOverride ?? resolveSeamPositions(input, geometry, placement);
   const gableOpenings = facadeOpenings(input, geometry);
+  const startSegments = startSegmentsMm(L, gableOpenings);
+  const startLengthMm = startSegments.reduce((sum, [start, end]) => sum + end - start, 0);
 
   const base = geometry
     ? calcSiding({
@@ -819,7 +859,7 @@ export function calcTestFacade(
 
   const quantities: Record<string, number> = {
     panel: bins.length,
-    start: Math.ceil(L / E.start.length),
+    start: Math.ceil(startLengthMm / E.start.length),
     h: hLengthMm > 0 ? Math.ceil(hLengthMm / E.hProfile.length) : 0,
     finish:
       Math.ceil(topEdgeMm / E.finish.length) +
@@ -834,7 +874,7 @@ export function calcTestFacade(
   const facadeArea = round2(
     geometry ? geometry.width * geometry.wallHeight + geometry.gableArea : (L * H) / 1e6,
   );
-  const openingsArea = base.openingsArea;
+  const openingsArea = round2(openings.reduce((sum, opening) => sum + opening.width * opening.height, 0));
   const netArea = round2(Math.max(0, facadeArea - openingsArea));
   const panelsArea = round2((panels * E.panel.length * E.panel.height) / 1e6);
   const wasteArea = round2(Math.max(0, panelsArea - netArea));
@@ -852,6 +892,8 @@ export function calcTestFacade(
     cutLengthMm: raw.reduce((sum, piece) => sum + piece.lenMm, 0),
     seamLines: seams.length,
     hLengthMm,
+    startSegments,
+    startLengthMm,
     facadeArea,
     netArea,
     panelsArea,
@@ -867,6 +909,8 @@ export function calcTestFacade(
             ? jambLengthMm > 0
               ? "под околооконные планки"
               : "не требуется — скаты оформлены J профилем"
+            : item.key === "start" && startLengthMm < L
+              ? "по низу фасада, без участков под дверями"
             : item.note
         : item.note,
     })),

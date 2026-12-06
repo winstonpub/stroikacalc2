@@ -2,7 +2,7 @@
  * ФАЙЛ: src/components/GableFields.tsx — Настройки типа фасада и фронтона (страница «Тест»)
  * ЗА ЧТО ОТВЕЧАЕТ:
  *   1) Для вариантов со стеной («Без фронтона», «С фронтоном», «С ломаным фронтоном») показывает только
- *      блок «Тип фасада» с пятью кнопками; поля высот, излома и смещения вершины живут в основном
+ *      блок «Тип фасада» с пятью кнопками и кнопкой «Построить» (конструктор периметра); поля высот, излома и смещения вершины живут в основном
  *      блоке размеров слева (см. TestSidingCalculator.tsx) в порядке:
  *      Длина фасада → Общая высота → Высота фасада → Высота фронтона → [Высота излома, Отступ излома] → Смещение вершины.
  *   2) Для отдельных фронтонов («Фронтон», «Ломаный фронтон») рисует поля формы кровли: ширину основания,
@@ -13,7 +13,7 @@
  * ========================================================================= */
 
 import { useEffect, useId, useState } from "react";
-import { House, Mountain, RectangleHorizontal, Triangle } from "lucide-react";
+import { House, Mountain, PenTool, RectangleHorizontal, Triangle } from "lucide-react";
 import {
   GABLE_TYPE_OPTIONS,
   boundedNumber,
@@ -301,20 +301,36 @@ export function BreakControls({ geometry, onBreakHeight, onBreakInset }: {
 /* БЛОК: Тип фасада (GableTypeSwitch)
  * ЗА ЧТО ОТВЕЧАЕТ: Пять кнопок с значками. «Без фронтона», «С фронтоном», «С ломаным фронтоном» — стена с разным верхом;
  *   «Фронтон» и «Ломаный фронтон» — только фронтон без стены (переключают режим калькулятора).
- * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Текущее значение value из getGableType() (src/data/testFacade.ts).
+ * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Текущее значение value из getGableType() (src/data/testFacade.ts)
+ *   и ширина сохранённого периметра perimeterWalls.
  * КАК ИЗМЕНИТЬ: Подписи — в GABLE_TYPE_OPTIONS; значки — в GABLE_TYPE_ICONS выше. */
-function GableTypeSwitch({ value, onChange }: { value: GableType; onChange: (type: GableType) => void }) {
+function GableTypeSwitch({
+  value,
+  onChange,
+  buildActive = false,
+  onBuild,
+  perimeterWalls = 0,
+}: {
+  value: GableType;
+  onChange: (type: GableType) => void;
+  /** Режим «Построить»: кнопка типа фасада не подсвечивается, показываются стены периметра. */
+  buildActive?: boolean;
+  onBuild?: () => void;
+  /** Сколько стен сохранено — подпись на кнопке «Построить». */
+  perimeterWalls?: number;
+}) {
   const button = (option: { id: GableType; label: string }) => {
     const Icon = GABLE_TYPE_ICONS[option.id];
+    const active = !buildActive && value === option.id;
     return (
       <button
         key={option.id}
         type="button"
-        aria-pressed={value === option.id}
+        aria-pressed={active}
         onClick={() => onChange(option.id)}
         className={cn(
           "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-extrabold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
-          value === option.id
+          active
             ? "bg-graphite text-white shadow-sm"
             : "text-graphite/60 hover:bg-white hover:text-graphite",
         )}
@@ -322,21 +338,56 @@ function GableTypeSwitch({ value, onChange }: { value: GableType; onChange: (typ
         <Icon
           size={13}
           strokeWidth={2.4}
-          className={cn("shrink-0", value === option.id ? "text-pro" : "text-graphite/45")}
+          className={cn("shrink-0", active ? "text-pro" : "text-graphite/45")}
         />
         <span>{option.label}</span>
       </button>
     );
   };
   return (
-    <div className="space-y-1 rounded-xl bg-smoke p-1" role="group" aria-label="Тип фронтона">
+    <div className="space-y-1 rounded-xl bg-smoke p-1" role="group" aria-label="Тип фасада">
       <div className="grid grid-cols-3 gap-1">{GABLE_TYPE_OPTIONS.slice(0, 3).map(button)}</div>
       <div className="grid grid-cols-2 gap-1 border-t border-line/70 pt-1">{GABLE_TYPE_OPTIONS.slice(3).map(button)}</div>
+      {onBuild && (
+        <button
+          type="button"
+          aria-pressed={buildActive}
+          onClick={onBuild}
+          data-testid="siding-build-facade"
+          title={perimeterWalls > 0 ? "Открыть конструктор и стены сохранённого периметра" : "Построить периметр фасада по стенам"}
+          className={cn(
+            "inline-flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg border-t border-line/70 px-2 py-1.5 text-[11.5px] font-extrabold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+            buildActive
+              ? "bg-graphite text-white shadow-sm"
+              : "text-graphite/65 hover:bg-white hover:text-graphite",
+          )}
+        >
+          <PenTool size={13} strokeWidth={2.4} className={cn("shrink-0", buildActive ? "text-pro" : "text-graphite/45")} />
+          <span>Построить</span>
+          {perimeterWalls > 0 && (
+            <span className={cn("rounded px-1.5 py-px text-[10px] font-black tabular", buildActive ? "bg-pro text-graphite" : "bg-graphite/10 text-graphite/60")}>
+              {perimeterWalls} стен
+            </span>
+          )}
+        </button>
+      )}
     </div>
   );
 }
 
-export default function GableFields({ geometry, gableType, onGableType, onWidth, onHeight, onOffset, onBreakHeight, onBreakInset }: {
+export default function GableFields({
+  geometry,
+  gableType,
+  onGableType,
+  onWidth,
+  onHeight,
+  onOffset,
+  onBreakHeight,
+  onBreakInset,
+  buildActive = false,
+  onBuild,
+  perimeterWalls = 0,
+}: {
   geometry: GableGeometry | null;
   gableType: GableType;
   onGableType: (type: GableType) => void;
@@ -345,6 +396,12 @@ export default function GableFields({ geometry, gableType, onGableType, onWidth,
   onOffset: (value: number) => void;
   onBreakHeight: (value: number) => void;
   onBreakInset: (value: number) => void;
+  /** Активирован ли построенный периметр. */
+  buildActive?: boolean;
+  /** Открыть конструктор периметра. */
+  onBuild?: () => void;
+  /** Количество сохранённых стен для подписи. */
+  perimeterWalls?: number;
 }) {
   const standalone =
     geometry !== null && (geometry.mode === "gable" || geometry.mode === "broken-gable");
@@ -357,7 +414,13 @@ export default function GableFields({ geometry, gableType, onGableType, onWidth,
         <legend className="mb-3 text-[12px] font-extrabold uppercase tracking-wider text-graphite/50">
           Тип фасада
         </legend>
-        <GableTypeSwitch value={gableType} onChange={onGableType} />
+        <GableTypeSwitch
+          value={gableType}
+          onChange={onGableType}
+          buildActive={buildActive}
+          onBuild={onBuild}
+          perimeterWalls={perimeterWalls}
+        />
       </fieldset>
     );
   }
@@ -375,7 +438,13 @@ export default function GableFields({ geometry, gableType, onGableType, onWidth,
 
       {/* Тот же переключатель типа: из отдельного фронтона можно вернуться к стене или ломаному.
           Кнопки «Фронтон» и «Ломаный фронтон» остаются с прежними подписями. */}
-      <GableTypeSwitch value={gableType} onChange={onGableType} />
+      <GableTypeSwitch
+        value={gableType}
+        onChange={onGableType}
+        buildActive={buildActive}
+        onBuild={onBuild}
+        perimeterWalls={perimeterWalls}
+      />
 
       {/* Разделительная линия и заголовок «Размеры» — как у режимов со стеной */}
       <div className="border-t border-line pt-4">
