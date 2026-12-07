@@ -518,7 +518,6 @@ export default function ArmstrongPlanPreview({
   options,
   onChangeOptions,
   input,
-  tileLabel,
   compact = false,
   onToggleLight,
   onClearLights,
@@ -527,7 +526,6 @@ export default function ArmstrongPlanPreview({
   options: GrilyatoPlanOptions;
   onChangeOptions: (next: GrilyatoPlanOptions) => void;
   input: { length: number; width: number; sparePct: number };
-  tileLabel: string;
   compact?: boolean;
   /** Клик по целой плите в режиме светильников ставит или убирает светильник 600×600. */
   onToggleLight?: (key: string) => void;
@@ -593,7 +591,6 @@ export default function ArmstrongPlanPreview({
           <div className="flex flex-wrap items-center gap-2">
             <LayoutGrid size={16} strokeWidth={2.3} className="text-graphite/55" />
             <span className={cn("font-extrabold text-graphite", compact ? "text-[13px]" : "text-[14.5px]")}>План монтажа</span>
-            <span className="text-[11px] font-semibold text-graphite/45">· плита {tileLabel}</span>
           </div>
           <button
             type="button"

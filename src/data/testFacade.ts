@@ -66,6 +66,25 @@ export const H_PROFILE_PLACEMENT_CENTER_PANEL: { id: HProfilePlacement; label: s
 export const TEST_H_PROFILE_PLACEMENTS: { id: HProfilePlacement; label: string; hint: string }[] =
   H_PROFILE_PLACEMENTS.flatMap((item) => (item.id === "symmetric" ? [item, H_PROFILE_PLACEMENT_CENTER, H_PROFILE_PLACEMENT_CENTER_PANEL] : [item]));
 
+/** Стандартная раскладка H-профиля для новой стены — всегда «Самый выгодный». */
+export const DEFAULT_H_PROFILE_PLACEMENT: HProfilePlacement = "optimal";
+
+const ALL_H_PROFILE_PLACEMENTS: readonly HProfilePlacement[] = [
+  "optimal",
+  "symmetric",
+  "center",
+  "center-panel",
+  "left",
+  "right",
+];
+
+/** Приводит сохранённый вариант раскладки к безопасному значению (по умолчанию «Самый выгодный»). */
+export function sanitizeHProfilePlacement(value: unknown): HProfilePlacement {
+  return ALL_H_PROFILE_PLACEMENTS.includes(value as HProfilePlacement)
+    ? (value as HProfilePlacement)
+    : DEFAULT_H_PROFILE_PLACEMENT;
+}
+
 export const TEST_FACADE_MODES = [
   { id: "side", label: "Одна сторона" },
   { id: "side-gable", label: "Одна сторона с фронтоном" },

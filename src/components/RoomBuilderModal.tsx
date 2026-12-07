@@ -137,6 +137,7 @@ export function RoomContourMiniPreview({
   compact = false,
   edgeLabels = "length",
   selectedEdge,
+  excludedEdges,
   onEdit,
 }: {
   contour: CustomRoomContour;
@@ -144,13 +145,14 @@ export function RoomContourMiniPreview({
   /** На плане сайдинга вместо длин показываются номера стен в порядке обхода периметра. */
   edgeLabels?: "length" | "number";
   selectedEdge?: number;
+  excludedEdges?: readonly number[];
   onEdit: () => void;
 }) {
   const norm = useMemo(() => normalizeRoomPoints(contour.points), [contour.points]);
   const gridId = `mini-room-grid-${useId()}`;
   const numbered = edgeLabels === "number";
   const VW = 320;
-  const VH = compact ? 112 : 144;
+  const VH = numbered ? (compact ? 224 : 288) : compact ? 112 : 144;
   const PAD = 22;
   const scale = Math.min(
     (VW - PAD * 2) / Math.max(norm.bounds.width, 0.2),
@@ -204,17 +206,20 @@ export function RoomContourMiniPreview({
             const b = norm.points[(i + 1) % norm.points.length];
             const isLocked = Boolean(contour.lockedEdges[i]);
             const active = numbered && selectedEdge === i;
-            if (!isLocked && !active) return null;
+            const excluded = numbered && excludedEdges?.includes(i);
+            if (!isLocked && !active && !excluded) return null;
             return (
               <line
                 key={`lk-${i}`}
                 data-selected-wall={active ? i + 1 : undefined}
+                data-excluded-wall={excluded ? i + 1 : undefined}
                 x1={ox + a.x * scale}
                 y1={oy + a.y * scale}
                 x2={ox + b.x * scale}
                 y2={oy + b.y * scale}
-                stroke={active ? "#e0a800" : "#d97706"}
+                stroke={excluded ? "#9ca3a6" : active ? "#e0a800" : "#d97706"}
                 strokeWidth={active ? 4 : 3.2}
+                strokeDasharray={excluded ? "5 4" : undefined}
                 strokeLinecap="round"
               />
             );
@@ -237,7 +242,7 @@ export function RoomContourMiniPreview({
                   textAnchor="middle"
                   fontSize={numbered ? 10 : 9}
                   fontWeight="800"
-                  fill={numbered && selectedEdge === i ? "#9a6700" : isLocked ? "#b45309" : "#3b4245"}
+                  fill={numbered && excludedEdges?.includes(i) ? "#9ca3a6" : numbered && selectedEdge === i ? "#9a6700" : isLocked ? "#b45309" : "#3b4245"}
                   stroke={numbered ? "#ffffff" : undefined}
                   strokeWidth={numbered ? 3 : undefined}
                   strokeLinejoin={numbered ? "round" : undefined}

@@ -36,6 +36,18 @@ test("the normal facade shows separate starter strips and a vertical slider for 
   assert.ok(!markup.includes('aria-label="Положение двери по фасаду вертикально"'));
 });
 
+test("window and door dimensions use the same horizontal and vertical icons as the facade", () => {
+  const markup = render("none");
+  const windowStart = markup.indexOf('data-testid="siding-opening-card-0"');
+  const doorStart = markup.indexOf('data-testid="siding-opening-card-1"');
+  const end = markup.indexOf("Углы фасада", doorStart);
+  assert.ok(windowStart >= 0 && doorStart > windowStart && end > doorStart);
+  for (const opening of [markup.slice(windowStart, doorStart), markup.slice(doorStart, end)]) {
+    assert.equal((opening.match(/lucide-move-horizontal/g) ?? []).length, 1);
+    assert.equal((opening.match(/lucide-move-vertical/g) ?? []).length, 2);
+  }
+});
+
 test("triangle and broken gables show windows on the roof and interrupt the starter strip at doors", () => {
   for (const shape of ["gable", "broken"] as const) {
     const markup = render(shape);

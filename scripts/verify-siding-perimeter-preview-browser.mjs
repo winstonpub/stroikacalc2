@@ -61,7 +61,7 @@ try {
   await modal.getByRole("button", { name: "Отмена", exact: true }).click();
   await modal.waitFor({ state: "hidden" });
 
-  await page.getByRole("button", { name: "Без фронтона", exact: true }).click();
+  await page.getByTestId("siding-single-wall").click();
   assert.equal(await preview.count(), 0);
   await build.click();
   await modal.waitFor({ state: "visible" });

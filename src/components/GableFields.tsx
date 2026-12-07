@@ -36,20 +36,21 @@ const fmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 const fmt2 = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const m2 = (value: number) => fmt2.format(Math.round(value * 100) / 100);
 
-function GableNumberField({ label, value, min, max, onChange }: {
+function GableNumberField({ label, value, min, max, onChange, compact = false }: {
   label: string;
   value: number;
   min: number;
   max: number;
   onChange: (value: number) => void;
+  compact?: boolean;
 }) {
   const id = useId();
   const [text, setText] = useState(String(value).replace(".", ","));
   useEffect(() => setText(String(value).replace(".", ",")), [value]);
 
   return (
-    <div className="flex items-center justify-between gap-3">
-      <label htmlFor={id} className="text-[13px] font-bold text-graphite/70">{label}</label>
+    <div className="flex items-center justify-between gap-2">
+      <label htmlFor={id} className={cn("font-bold text-graphite/70", compact ? "text-[11px] uppercase tracking-wide text-graphite/55" : "text-[13px]")}>{label}</label>
       <div className="flex shrink-0 items-baseline gap-1">
         <input
           id={id}
@@ -69,9 +70,12 @@ function GableNumberField({ label, value, min, max, onChange }: {
           onKeyDown={(event) => {
             if (event.key === "Enter") event.currentTarget.blur();
           }}
-          className="no-spin w-[110px] rounded-lg border border-transparent bg-smoke px-2 py-1 text-right text-[17px] font-extrabold tabular outline-none transition-colors focus:border-pro"
+          className={cn(
+            "no-spin rounded-lg border border-transparent bg-smoke text-right font-extrabold tabular outline-none transition-colors focus:border-pro",
+            compact ? "w-[74px] px-1.5 py-0.5 text-[13px]" : "w-[110px] px-2 py-1 text-[17px]",
+          )}
         />
-        <span className="text-[13px] font-semibold text-graphite/50">м</span>
+        <span className={cn("font-semibold text-graphite/50", compact ? "text-[11px]" : "text-[13px]")}>м</span>
       </div>
     </div>
   );
@@ -137,7 +141,7 @@ function ApexSideInput({
 }
 
 /* Бегунок в едином стиле: жёлтая заливка, подписи по краям и необязательная кнопка сброса в центр */
-function SliderRow({ label, value, min, max, fill, leftHint, rightHint, centerLabel, onCenter, onChange }: {
+function SliderRow({ label, value, min, max, fill, leftHint, rightHint, centerLabel, onCenter, onChange, compact = false }: {
   label: string;
   value: number;
   min: number;
@@ -148,6 +152,7 @@ function SliderRow({ label, value, min, max, fill, leftHint, rightHint, centerLa
   centerLabel?: string;
   onCenter?: () => void;
   onChange: (value: number) => void;
+  compact?: boolean;
 }) {
   return (
     <div>
@@ -160,10 +165,10 @@ function SliderRow({ label, value, min, max, fill, leftHint, rightHint, centerLa
         step="0.005"
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="pro-range"
+        className={cn("pro-range", compact && "pro-range-compact")}
         style={{ "--fill": `${Math.max(0, Math.min(100, fill))}%` } as React.CSSProperties}
       />
-      <div className="mt-1 flex items-center justify-between gap-2 text-[11px] font-semibold text-graphite/50">
+      <div className={cn("flex items-center justify-between gap-2 font-semibold text-graphite/50", compact ? "mt-0.5 text-[10px]" : "mt-1 text-[11px]")}>
         <span className="tabular">{leftHint}</span>
         {centerLabel && onCenter && (
           <button
@@ -186,9 +191,10 @@ function SliderRow({ label, value, min, max, fill, leftHint, rightHint, centerLa
  *   Переиспользуется: в основном блоке размеров для режимов со стеной и внутри панели для отдельных фронтонов.
  * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: geometry из src/data/testFacade.ts; onOffset пишет метры смещения.
  * КАК ИЗМЕНИТЬ: Окна ввода подписей краёв — ApexSideInput выше. */
-export function ApexOffsetControl({ geometry, onOffset }: {
+export function ApexOffsetControl({ geometry, onOffset, compact = false }: {
   geometry: GableGeometry;
   onOffset: (value: number) => void;
+  compact?: boolean;
 }) {
   const { width, apexX, apexOffset, breakInset } = geometry;
   const broken = geometry.shape === "broken";
@@ -196,7 +202,7 @@ export function ApexOffsetControl({ geometry, onOffset }: {
 
   return (
     <div data-testid="apex-control">
-      <div className="mb-1 text-[13px] font-bold text-graphite/70" data-field-caption>
+      <div className={cn("font-bold text-graphite/70", compact ? "mb-0.5 text-[11px] uppercase tracking-wide text-graphite/55" : "mb-1 text-[13px]")} data-field-caption>
         Смещение вершины
       </div>
       <input
@@ -208,12 +214,12 @@ export function ApexOffsetControl({ geometry, onOffset }: {
         step="0.005"
         value={apexOffset}
         onChange={(event) => onOffset(Number(event.target.value))}
-        className="pro-range"
+        className={cn("pro-range", compact && "pro-range-compact")}
         style={{
           "--fill": `${Math.max(0, Math.min(100, apexLimit > 0 ? ((apexOffset + apexLimit) / (2 * apexLimit)) * 100 : 50))}%`,
         } as React.CSSProperties}
       />
-      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-[11px] font-semibold text-graphite/50">
+      <div className={cn("flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 font-semibold text-graphite/50", compact ? "mt-0.5 text-[10.5px]" : "mt-1 text-[11px]")}>
         <ApexSideInput
           label="Слева"
           value={apexX}
@@ -225,7 +231,7 @@ export function ApexOffsetControl({ geometry, onOffset }: {
           type="button"
           onClick={() => onOffset(0)}
           disabled={Math.abs(apexOffset) < 0.005}
-          className="rounded-lg border border-line px-2.5 py-1 text-graphite transition-colors hover:bg-smoke disabled:opacity-40"
+          className="rounded-lg border border-line px-2 py-0.5 text-graphite transition-colors hover:bg-smoke disabled:opacity-40"
         >
           По центру
         </button>
@@ -245,17 +251,18 @@ export function ApexOffsetControl({ geometry, onOffset }: {
  * ЗА ЧТО ОТВЕЧАЕТ: «Высота излома» и «Отступ излома» — числовое поле + бегунок для каждого.
  * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: geometry; пределы — maxBrokenInset и высота фронтона минус 0,05 м.
  * КАК ИЗМЕНИТЬ: Подсказки по краям ползунков — в leftHint/rightHint ниже. */
-export function BreakControls({ geometry, onBreakHeight, onBreakInset }: {
+export function BreakControls({ geometry, onBreakHeight, onBreakInset, compact = false }: {
   geometry: GableGeometry;
   onBreakHeight: (value: number) => void;
   onBreakInset: (value: number) => void;
+  compact?: boolean;
 }) {
   const { width, gableHeight, breakHeight, breakInset } = geometry;
   const insetMax = maxBrokenInset(width);
   const breakHeightMax = Math.max(0.05, Math.round((gableHeight - 0.05) * 100) / 100);
 
   return (
-    <div className="space-y-4" data-testid="break-controls">
+    <div className={compact ? "space-y-2" : "space-y-4"} data-testid="break-controls">
       <div>
         <GableNumberField
           label="Высота излома"
@@ -263,6 +270,7 @@ export function BreakControls({ geometry, onBreakHeight, onBreakInset }: {
           min={0.05}
           max={breakHeightMax}
           onChange={onBreakHeight}
+          compact={compact}
         />
         <SliderRow
           label="Высота излома фронтона"
@@ -273,6 +281,7 @@ export function BreakControls({ geometry, onBreakHeight, onBreakInset }: {
           leftHint="Ниже: 0,05 м"
           rightHint={`Выше: ${fmt.format(breakHeightMax)} м`}
           onChange={onBreakHeight}
+          compact={compact}
         />
       </div>
       <div>
@@ -282,6 +291,7 @@ export function BreakControls({ geometry, onBreakHeight, onBreakInset }: {
           min={0.05}
           max={insetMax}
           onChange={onBreakInset}
+          compact={compact}
         />
         <SliderRow
           label="Отступ излома от края"
@@ -292,84 +302,172 @@ export function BreakControls({ geometry, onBreakHeight, onBreakInset }: {
           leftHint="Круче: 0,05 м"
           rightHint={`Положе: ${fmt.format(insetMax)} м`}
           onChange={onBreakInset}
+          compact={compact}
         />
       </div>
     </div>
   );
 }
 
+function ShapeButton({
+  option,
+  active,
+  onClick,
+}: {
+  option: { id: GableType; label: string };
+  active: boolean;
+  onClick: () => void;
+}) {
+  const Icon = GABLE_TYPE_ICONS[option.id];
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "inline-flex min-h-8 items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] font-extrabold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+        active
+          ? "bg-graphite text-white shadow-sm"
+          : "text-graphite/60 hover:bg-white hover:text-graphite",
+      )}
+    >
+      <Icon
+        size={12.5}
+        strokeWidth={2.4}
+        className={cn("shrink-0", active ? "text-pro" : "text-graphite/45")}
+      />
+      <span>{option.label}</span>
+    </button>
+  );
+}
+
+/* БЛОК: Форма выбранной стены в режиме «Построить» (WallShapeSwitch)
+ * ЗА ЧТО ОТВЕЧАЕТ: Выводится под блоком изменения периметра; позволяет задать выбранной стене
+ *   «Без фронтона», «С фронтоном» или «С ломаным фронтоном».
+ * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Текущий тип выбранной стены value и её номер selectedWallNumber.
+ * КАК ИЗМЕНИТЬ: Подписи кнопок — в GABLE_TYPE_OPTIONS (src/data/testFacade.ts). */
+export function WallShapeSwitch({
+  value,
+  onChange,
+  selectedWallNumber,
+}: {
+  value: GableType;
+  onChange: (type: GableType) => void;
+  selectedWallNumber?: number;
+}) {
+  return (
+    <div data-testid="siding-wall-shape-switch">
+      <div className="mb-1 flex items-baseline justify-between gap-2 text-[11px] font-extrabold uppercase tracking-wider text-graphite/50">
+        <span>Форма стены</span>
+        {selectedWallNumber !== undefined && (
+          <span className="tabular text-graphite/60">Стена {selectedWallNumber}</span>
+        )}
+      </div>
+      <div className="grid grid-cols-3 gap-1 rounded-xl bg-smoke p-1" role="group" aria-label="Форма выбранной стены">
+        {GABLE_TYPE_OPTIONS.slice(0, 3).map((option) => (
+          <ShapeButton
+            key={option.id}
+            option={option}
+            active={value === option.id}
+            onClick={() => onChange(option.id)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /* БЛОК: Тип фасада (GableTypeSwitch)
- * ЗА ЧТО ОТВЕЧАЕТ: Пять кнопок с значками. «Без фронтона», «С фронтоном», «С ломаным фронтоном» — стена с разным верхом;
- *   «Фронтон» и «Ломаный фронтон» — только фронтон без стены (переключают режим калькулятора).
- * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Текущее значение value из getGableType() (src/data/testFacade.ts)
- *   и ширина сохранённого периметра perimeterWalls.
+ * ЗА ЧТО ОТВЕЧАЕТ: Две основные кнопки — «Одна стена» и «Построить».
+ *   — В режиме «Одна стена» ниже выводятся 5 вариантов: «Без фронтона», «С фронтоном», «С ломаным фронтоном»,
+ *     «Фронтон» и «Ломаный фронтон».
+ *   — В режиме «Построить» блок «Форма стены» (WallShapeSwitch) размещается ниже, под блоком изменения периметра.
+ * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Текущее значение value, флаг buildActive и число сохранённых стен perimeterWalls.
  * КАК ИЗМЕНИТЬ: Подписи — в GABLE_TYPE_OPTIONS; значки — в GABLE_TYPE_ICONS выше. */
 function GableTypeSwitch({
   value,
   onChange,
   buildActive = false,
+  onSingleWall,
   onBuild,
   perimeterWalls = 0,
 }: {
   value: GableType;
   onChange: (type: GableType) => void;
-  /** Режим «Построить»: кнопка типа фасада не подсвечивается, показываются стены периметра. */
+  /** Режим «Построить»: активна кнопка «Построить». */
   buildActive?: boolean;
+  onSingleWall?: () => void;
   onBuild?: () => void;
   /** Сколько стен сохранено — подпись на кнопке «Построить». */
   perimeterWalls?: number;
 }) {
-  const button = (option: { id: GableType; label: string }) => {
-    const Icon = GABLE_TYPE_ICONS[option.id];
-    const active = !buildActive && value === option.id;
-    return (
-      <button
-        key={option.id}
-        type="button"
-        aria-pressed={active}
-        onClick={() => onChange(option.id)}
-        className={cn(
-          "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-extrabold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
-          active
-            ? "bg-graphite text-white shadow-sm"
-            : "text-graphite/60 hover:bg-white hover:text-graphite",
-        )}
-      >
-        <Icon
-          size={13}
-          strokeWidth={2.4}
-          className={cn("shrink-0", active ? "text-pro" : "text-graphite/45")}
-        />
-        <span>{option.label}</span>
-      </button>
-    );
-  };
   return (
-    <div className="space-y-1 rounded-xl bg-smoke p-1" role="group" aria-label="Тип фасада">
-      <div className="grid grid-cols-3 gap-1">{GABLE_TYPE_OPTIONS.slice(0, 3).map(button)}</div>
-      <div className="grid grid-cols-2 gap-1 border-t border-line/70 pt-1">{GABLE_TYPE_OPTIONS.slice(3).map(button)}</div>
-      {onBuild && (
+    <div className="space-y-2">
+      {/* Главный переключатель «Тип фасада»: ровно 2 кнопки («Одна стена» и «Построить») */}
+      <div
+        className="grid grid-cols-2 gap-1 rounded-xl bg-smoke p-1"
+        role="group"
+        aria-label="Тип фасада"
+        data-testid="siding-facade-mode"
+      >
         <button
           type="button"
-          aria-pressed={buildActive}
-          onClick={onBuild}
-          data-testid="siding-build-facade"
-          title={perimeterWalls > 0 ? "Открыть конструктор и стены сохранённого периметра" : "Построить периметр фасада по стенам"}
+          aria-pressed={!buildActive}
+          onClick={() => (onSingleWall ? onSingleWall() : onChange(value))}
+          data-testid="siding-single-wall"
           className={cn(
-            "inline-flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg border-t border-line/70 px-2 py-1.5 text-[11.5px] font-extrabold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
-            buildActive
+            "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-extrabold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+            !buildActive
               ? "bg-graphite text-white shadow-sm"
               : "text-graphite/65 hover:bg-white hover:text-graphite",
           )}
         >
-          <PenTool size={13} strokeWidth={2.4} className={cn("shrink-0", buildActive ? "text-pro" : "text-graphite/45")} />
-          <span>Построить</span>
-          {perimeterWalls > 0 && (
-            <span className={cn("rounded px-1.5 py-px text-[10px] font-black tabular", buildActive ? "bg-pro text-graphite" : "bg-graphite/10 text-graphite/60")}>
-              {perimeterWalls} стен
-            </span>
-          )}
+          <RectangleHorizontal
+            size={13.5}
+            strokeWidth={2.4}
+            className={cn("shrink-0", !buildActive ? "text-pro" : "text-graphite/45")}
+          />
+          <span>Одна стена</span>
         </button>
+        {onBuild && (
+          <button
+            type="button"
+            aria-pressed={buildActive}
+            onClick={onBuild}
+            data-testid="siding-build-facade"
+            title={perimeterWalls > 0 ? "Открыть конструктор и стены сохранённого периметра" : "Построить периметр фасада по стенам"}
+            className={cn(
+              "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-extrabold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+              buildActive
+                ? "bg-graphite text-white shadow-sm"
+                : "text-graphite/65 hover:bg-white hover:text-graphite",
+            )}
+          >
+            <PenTool size={13.5} strokeWidth={2.4} className={cn("shrink-0", buildActive ? "text-pro" : "text-graphite/45")} />
+            <span>Построить</span>
+            {perimeterWalls > 0 && (
+              <span className={cn("rounded px-1.5 py-px text-[10px] font-black tabular", buildActive ? "bg-pro text-graphite" : "bg-graphite/10 text-graphite/60")}>
+                {perimeterWalls} стен
+              </span>
+            )}
+          </button>
+        )}
+      </div>
+
+      {/* В режиме «Одна стена» сразу ниже выводятся 5 вариантов формы фасада */}
+      {!buildActive && (
+        <div className="space-y-1 rounded-xl bg-smoke p-1" role="group" aria-label="Форма фасада" data-testid="siding-single-shape-switch">
+          <div className="grid grid-cols-3 gap-1">
+            {GABLE_TYPE_OPTIONS.slice(0, 3).map((option) => (
+              <ShapeButton key={option.id} option={option} active={value === option.id} onClick={() => onChange(option.id)} />
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-1 border-t border-line/70 pt-1">
+            {GABLE_TYPE_OPTIONS.slice(3).map((option) => (
+              <ShapeButton key={option.id} option={option} active={value === option.id} onClick={() => onChange(option.id)} />
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -385,6 +483,7 @@ export default function GableFields({
   onBreakHeight,
   onBreakInset,
   buildActive = false,
+  onSingleWall,
   onBuild,
   perimeterWalls = 0,
 }: {
@@ -398,26 +497,29 @@ export default function GableFields({
   onBreakInset: (value: number) => void;
   /** Активирован ли построенный периметр. */
   buildActive?: boolean;
+  /** Перейти в режим «Одна стена». */
+  onSingleWall?: () => void;
   /** Открыть конструктор периметра. */
   onBuild?: () => void;
   /** Количество сохранённых стен для подписи. */
   perimeterWalls?: number;
 }) {
   const standalone =
-    geometry !== null && (geometry.mode === "gable" || geometry.mode === "broken-gable");
+    !buildActive && geometry !== null && (geometry.mode === "gable" || geometry.mode === "broken-gable");
 
-  /* Режимы со стеной: в этой панели остаётся только переключатель «Тип фасада»,
-     а общая высота, высота фронтона, излом и смещение вершины показаны в блоке размеров. */
+  /* Режимы со стеной и «Построить»: здесь рисуется «Тип фасада»,
+     а общая высота, высота фронтона, излом и смещение вершины показаны ниже. */
   if (!standalone) {
     return (
-      <fieldset className="space-y-3" aria-label="Тип фасада">
-        <legend className="mb-3 text-[12px] font-extrabold uppercase tracking-wider text-graphite/50">
+      <fieldset className="space-y-2" aria-label="Тип фасада">
+        <legend className="mb-1.5 text-[11px] font-extrabold uppercase tracking-wider text-graphite/50">
           Тип фасада
         </legend>
         <GableTypeSwitch
           value={gableType}
           onChange={onGableType}
           buildActive={buildActive}
+          onSingleWall={onSingleWall}
           onBuild={onBuild}
           perimeterWalls={perimeterWalls}
         />
@@ -431,17 +533,17 @@ export default function GableFields({
   const { width, gableHeight } = geometry;
 
   return (
-    <fieldset className="space-y-4" aria-label="Тип фасада">
-      <legend className="mb-3 text-[12px] font-extrabold uppercase tracking-wider text-graphite/50">
+    <fieldset className="space-y-3" aria-label="Тип фасада">
+      <legend className="mb-1.5 text-[11px] font-extrabold uppercase tracking-wider text-graphite/50">
         Тип фасада
       </legend>
 
-      {/* Тот же переключатель типа: из отдельного фронтона можно вернуться к стене или ломаному.
-          Кнопки «Фронтон» и «Ломаный фронтон» остаются с прежними подписями. */}
+      {/* Тот же переключатель типа: из отдельного фронтона можно вернуться к стене или перейти в «Построить». */}
       <GableTypeSwitch
         value={gableType}
         onChange={onGableType}
         buildActive={buildActive}
+        onSingleWall={onSingleWall}
         onBuild={onBuild}
         perimeterWalls={perimeterWalls}
       />

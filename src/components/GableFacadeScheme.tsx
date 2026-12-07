@@ -51,7 +51,7 @@ export default function GableFacadeScheme({ calc, input, geometry, seams, svgRef
   const breakY = wallHeight + breakHeight;
   /* В компактном виде пустые поля над коньком и под подписью «основание … м» меньше:
      чертёж остаётся прежнего масштаба, но карточка плана становится ниже */
-  const viewTop = Math.max(0, y(totalHeight) - (dense ? 24 : 42));
+  const viewTop = Math.max(0, y(totalHeight) - (dense ? 38 : 42));
   const viewBottom = dense ? 434 : 470;
 
   return (

@@ -1283,7 +1283,6 @@ export default function Calculator({
                 options={planOptions}
                 onChangeOptions={setPlanOptions}
                 input={input}
-                tileLabel={selectedTile.label}
                 compact={compact}
                 onToggleLight={toggleLight}
                 onClearLights={clearLights}

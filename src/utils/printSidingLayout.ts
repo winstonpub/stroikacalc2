@@ -1,6 +1,7 @@
 /* ============================================================================
  * ФАЙЛ: src/utils/printSidingLayout.ts — Печать плана фасада и спецификации сайдинга на 1 лист A4
  * ЗА ЧТО ОТВЕЧАЕТ: Собирает лист A4 с планом фасада и таблицей материалов, и открывает системное окно печати.
+ *   В режиме «Построить» печатает отдельный лист на каждую стену (схема и её раскрой панелей) и ещё один лист «Итого материалы».
  * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: calcSiding(), SVG-план и (только для «Тест») уже рассчитанная спецификация с ценами.
  * КАК ИЗМЕНИТЬ: Общая печать — buildSidingSheetMarkup(); печать текущей спецификации «Тест» — specification и
  *   buildPricedSpecificationTable(). Передача строк из «Тест» выполняется в TestSidingCalculator.tsx → handlePrint().
@@ -105,6 +106,19 @@ ${R} { display: none; }
   ${R} .sp-prices .sp-cut-list b { color: #14191b; }
   ${R} .sp-prices tr { break-inside: avoid; }
   ${R} .sp-prices thead { display: table-header-group; }
+
+  /* Режим «Построить»: каждая стена и «Итого материалы» — на своём листе */
+  ${R} .sp-page + .sp-page { break-before: page; page-break-before: always; }
+  ${R} .sp-body.sp-single { grid-template-columns: 1fr; align-content: start; }
+  ${R} .sp-cuts { min-height: 0; overflow: hidden; border: 1px solid #e5e4e0; padding: 8px 10px; }
+  ${R} .sp-cuts h2 { margin: 0; font-size: 11pt; font-weight: 800; }
+  ${R} .sp-cuts-sum { margin: 3px 0 6px; font-size: 7.5pt; color: #687276; font-weight: 600; }
+  ${R} .sp-cuts-list { margin: 0; padding: 0; list-style: none; font-size: 7.5pt; line-height: 1.35; color: #3b4245; }
+  ${R} .sp-cuts-list li { padding: 3px 0; border-bottom: 1px solid #efeeea; break-inside: avoid; }
+  ${R} .sp-cuts-list li:last-child { border-bottom: 0; }
+  ${R} .sp-cuts-list b { color: #14191b; }
+  ${R} .sp-cuts-list.sp-cuts-dense { font-size: 6.2pt; line-height: 1.25; column-count: 2; column-gap: 10px; }
+  ${R} .sp-cuts-empty { margin: 0; font-size: 8pt; color: #687276; }
 }
 `;
 
@@ -196,12 +210,86 @@ function buildSidingSheetMarkup(calc: SidingCalc, svg: string, colorName: string
   </div>`;
 }
 
-/* БЛОК: Запуск печати прямо на странице (printSidingOverlay)
+/* БЛОК: Печать режима «Построить» — лист каждой стены и лист «Итого материалы» (printSidingPerimeterOverlay)
+ * ЗА ЧТО ОТВЕЧАЕТ: Для каждой учитываемой стены собирает отдельный лист A4: схема этой стены и её собственный
+ *   раскрой панелей. Последним идёт ещё один лист «Итого материалы» с общей спецификацией всех стен.
+ * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Готовые данные стен (calc, SVG, строки раскроя) и общая смета из TestSidingCalculator.tsx → handlePrint().
+ * КАК ИЗМЕНИТЬ: Состав параметров листа стены — buildWallSheetMarkup(); листа итогов — buildTotalsSheetMarkup(). */
+export interface SidingWallPrintPage {
+  /** Номер стены в порядке по часовой стрелке. */
+  number: number;
+  calc: SidingCalc;
+  svg: string;
+  colorName: string;
+  /** Подпись под заголовком: профили левого и правого краёв. */
+  subtitle: string;
+  /** Строки раскроя панелей именно этой стены (те же, что в блоке «Раскрой панелей»). */
+  cuttingDetails: readonly string[];
+}
+
+export interface SidingTotalsPrintPage {
+  title: string;
+  subtitle: string;
+  params: readonly { label: string; value: string }[];
+  specification: NonNullable<SidingPrintMeta["specification"]>;
+}
+
+function buildWallSheetMarkup(wall: SidingWallPrintPage): string {
+  const { calc } = wall;
+  const wasteTotal = calc.panelPlan.reduce((sum, panel) => sum + panel.wasteMm, 0);
+  const cuts = wall.cuttingDetails.length > 0
+    ? `<ul class="sp-cuts-list${wall.cuttingDetails.length > 14 ? " sp-cuts-dense" : ""}">${wall.cuttingDetails.map((detail) => {
+      const separator = detail.indexOf(":");
+      return `<li><b>${escapeHtml(detail.slice(0, separator))}:</b>${escapeHtml(detail.slice(separator + 1))}</li>`;
+    }).join("")}</ul>`
+    : `<p class="sp-cuts-empty">Обрезки панелей повторно не используются: каждая заготовка вырезается из своей панели.</p>`;
+  return `<div class="sp-page">
+    <div class="sp-head"><h1>Стена ${wall.number} · ${fmt2.format(calc.L / 1000)} × ${fmt2.format(calc.H / 1000)} м</h1><p class="sp-subtitle">${escapeHtml(wall.subtitle)}</p></div>
+    <div class="sp-params">
+      <div class="sp-param"><span>Стена</span><b>${fmt2.format(calc.L / 1000)} × ${fmt2.format(calc.H / 1000)} м</b></div>
+      <div class="sp-param"><span>Площадь обшивки</span><b>${fmt.format(calc.netArea)} м²</b></div>
+      <div class="sp-param"><span>Рядов панелей</span><b>${fmt.format(calc.rows)}</b></div>
+      <div class="sp-param"><span>Проёмов</span><b>${fmt.format(calc.openings.length)}</b></div>
+      <div class="sp-param"><span>Цвет</span><b>${escapeHtml(wall.colorName)}</b></div>
+    </div>
+    <div class="sp-body">
+      <div class="sp-scheme">${wall.svg}</div>
+      <div class="sp-cuts">
+        <h2>Раскрой панелей · стена ${wall.number}</h2>
+        <p class="sp-cuts-sum">Панелей по раскрою: ${fmt.format(calc.panelPlan.length)} · остаток всего ${fmt2.format(wasteTotal / 1000)} м</p>
+        ${cuts}
+      </div>
+    </div>
+  </div>`;
+}
+
+function buildTotalsSheetMarkup(totals: SidingTotalsPrintPage): string {
+  return `<div class="sp-page">
+    <div class="sp-head"><h1>${escapeHtml(totals.title)}</h1><p class="sp-subtitle">${escapeHtml(totals.subtitle)}</p></div>
+    <div class="sp-params">
+      ${totals.params.map((param) => `<div class="sp-param"><span>${escapeHtml(param.label)}</span><b>${escapeHtml(param.value)}</b></div>`).join("")}
+    </div>
+    <div class="sp-body sp-single">
+      ${buildPricedSpecificationTable(totals.specification)}
+    </div>
+  </div>`;
+}
+
+export function printSidingPerimeterOverlay(walls: readonly SidingWallPrintPage[], totals: SidingTotalsPrintPage): boolean {
+  if (walls.length === 0 || walls.some((wall) => !wall.svg)) return false;
+  return mountPrintSheet(`${walls.map(buildWallSheetMarkup).join("")}${buildTotalsSheetMarkup(totals)}`);
+}
+
+/* БЛОК: Запуск печати прямо на странице (printSidingOverlay, mountPrintSheet)
  * ЗА ЧТО ОТВЕЧАЕТ: Временно добавляет на страницу скрытый лист и стили, прячет сайт на время печати, вызывает window.print() и после закрытия окна печати всё убирает.
  * ОТКУДА БЕРЁТ ИНФОРМАЦИЮ: Вызывается кнопкой «Печать» в блоке спецификации. В «Тест» получает те же строки и суммы, что на экране.
  * КАК ИЗМЕНИТЬ: specification используется только при передаче specRows; без него остаётся исходная печать без цен. */
 export function printSidingOverlay(calc: SidingCalc, svg: string, colorName: string, meta?: SidingPrintMeta): boolean {
   if (!svg) return false;
+  return mountPrintSheet(buildSidingSheetMarkup(calc, svg, colorName, meta));
+}
+
+function mountPrintSheet(markup: string): boolean {
   const body = document.body;
 
   const style = document.createElement("style");
@@ -209,23 +297,27 @@ export function printSidingOverlay(calc: SidingCalc, svg: string, colorName: str
   const root = document.createElement("div");
   root.className = ROOT_CLASS;
   root.setAttribute("aria-hidden", "true");
-  root.innerHTML = buildSidingSheetMarkup(calc, svg, colorName, meta);
+  root.innerHTML = markup;
 
-  // Печатный SVG не должен ссылаться на clipPath и маркеры скрытого исходного чертежа.
-  const ids = new Map<string, string>();
-  const prefix = `siding-print-${Date.now()}-`;
-  for (const node of root.querySelectorAll<SVGElement>("svg [id]")) {
-    const id = node.id;
-    ids.set(id, `${prefix}${id}`);
-    node.id = `${prefix}${id}`;
-  }
-  for (const node of root.querySelectorAll<SVGElement>("svg, svg *")) {
-    for (const attribute of Array.from(node.attributes)) {
-      const value = attribute.value.replace(/url\((['"]?)#([^'")]+)\1\)/g,
-        (match: string, quote: string, id: string) => ids.has(id) ? `url(${quote}#${ids.get(id)}${quote})` : match);
-      if (value !== attribute.value) node.setAttribute(attribute.name, value);
+  /* Печатный SVG не должен ссылаться на clipPath и маркеры скрытого исходного чертежа.
+     У каждой схемы свои идентификаторы: на листах стен с разными цветами штриховка и маркеры отличаются. */
+  const stamp = Date.now();
+  root.querySelectorAll(".sp-scheme").forEach((scheme, pageIndex) => {
+    const ids = new Map<string, string>();
+    const prefix = `siding-print-${stamp}-${pageIndex}-`;
+    for (const node of scheme.querySelectorAll<SVGElement>("svg [id]")) {
+      const id = node.id;
+      ids.set(id, `${prefix}${id}`);
+      node.id = `${prefix}${id}`;
     }
-  }
+    for (const node of scheme.querySelectorAll<SVGElement>("svg, svg *")) {
+      for (const attribute of Array.from(node.attributes)) {
+        const value = attribute.value.replace(/url\((['"]?)#([^'")]+)\1\)/g,
+          (match: string, quote: string, id: string) => ids.has(id) ? `url(${quote}#${ids.get(id)}${quote})` : match);
+        if (value !== attribute.value) node.setAttribute(attribute.name, value);
+      }
+    }
+  });
 
   const originalTitle = document.title;
   let restored = false;

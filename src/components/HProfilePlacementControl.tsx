@@ -27,6 +27,7 @@ export default function HProfilePlacementControl({
   onChange,
   options = H_PROFILE_PLACEMENTS,
   dense = false,
+  badge,
 }: {
   value: HProfilePlacement;
   seams?: number[];
@@ -35,6 +36,8 @@ export default function HProfilePlacementControl({
   options?: { id: HProfilePlacement; label: string; hint: string }[];
   /** Уплотнённый вид страницы «Тест»: меньше отступы и высота кнопок */
   dense?: boolean;
+  /** Бейдж рядом с заголовком: в режиме «Построить» показывает, к какой стене относится раскладка. */
+  badge?: string;
 }) {
   return (
     <div className={cn("flex flex-wrap items-center justify-between border-b border-line", dense ? "gap-x-3 gap-y-1 px-3 py-1.5" : "gap-x-4 gap-y-2 px-4 py-2.5 lg:px-5")}>
@@ -42,6 +45,14 @@ export default function HProfilePlacementControl({
         <span className={cn("font-extrabold uppercase tracking-wider text-graphite/50", dense ? "text-[10px]" : "text-[11px]")}>
           Смещение H профиля
         </span>
+        {badge && (
+          <span
+            data-testid="siding-h-placement-badge"
+            className="rounded bg-pro/25 px-1.5 py-px text-[10px] font-black tabular text-graphite/75"
+          >
+            {badge}
+          </span>
+        )}
         <div className={cn("flex flex-wrap items-center rounded-xl bg-smoke", dense ? "gap-0.5 p-0.5" : "gap-1 p-1")} role="group" aria-label="Смещение H профиля">
           {options.map(({ id, label, hint }) => {
             const Icon = PLACEMENT_ICONS[id];
