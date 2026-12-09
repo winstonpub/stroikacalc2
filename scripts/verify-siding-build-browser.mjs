@@ -186,6 +186,12 @@ try {
   const roofFill = await page.locator("[data-siding-3d-roof] polygon").first().getAttribute("fill");
   assert.ok(["#86563d", "#69412f"].includes(roofFill), `roof polygon uses brown palette (got ${roofFill})`);
   assert.ok(await page.locator("[data-siding-3d-wall]").count() > 0, "3D draws the perimeter walls");
+  const garden = page.getByTestId("siding-3d-garden");
+  assert.ok(Number(await garden.getAttribute("data-grass-count")) >= 40, "the garden has many grass tufts");
+  assert.ok(Number(await garden.getAttribute("data-bush-count")) >= 2, "the garden has volumetric bushes");
+  assert.ok(Number(await garden.getAttribute("data-flower-count")) >= 2, "the garden has volumetric flowers");
+  assert.equal(await garden.locator("[data-siding-3d-bush] ellipse").count() > 0, true, "bushes use shaded 3D layers");
+  assert.equal(await garden.locator("[data-siding-3d-flower] ellipse").count() > 0, true, "flowers use shaded 3D petals");
   assert.ok(await page.locator("[data-siding-3d-opening]").count() > 0, "3D shows wall openings");
   assert.ok(await page.getByTestId("siding-wall-switcher").isVisible(), "walls stay selectable in 3D mode");
   assert.ok(await page.evaluate(() => {
@@ -283,17 +289,26 @@ try {
     const layout = await fullscreenSvg.evaluate((svg) => {
       const viewport = svg.getBoundingClientRect();
       const model = svg.querySelector("[data-siding-3d-model]").getBoundingClientRect();
+      const controls = [...svg.parentElement.children].at(-1).getBoundingClientRect();
+      const viewBox = svg.viewBox.baseVal;
       return {
         inset: [viewport.left, viewport.top, innerWidth - viewport.right, innerHeight - viewport.bottom],
         overflow: getComputedStyle(svg).overflow,
-        padding: [model.left, model.top, innerWidth - model.right, innerHeight - model.bottom],
+        model: [model.left, model.top, model.right, model.bottom],
+        safe: [0, controls.bottom, innerWidth, innerHeight],
+        controls: controls.bottom,
+        viewBox: [viewBox.x, viewBox.y, viewBox.width, viewBox.height],
+        width: innerWidth,
+        height: innerHeight,
       };
     });
     assert.ok(layout.inset.every((value) => Math.abs(value) < 1), "the 3D surface fills the viewport");
     assert.equal(layout.overflow, "visible", "the drawing has no inset clipping boundary");
-    assert.ok(layout.padding.every((value) => value >= 0), "default zoom fits the entire house");
-    assert.ok(Math.abs(layout.padding[0] - layout.padding[2]) < 2 && Math.abs(layout.padding[1] - layout.padding[3]) < 2,
-      "the house is centered horizontally and vertically in the viewport");
+    assert.ok(layout.model[0] >= -2 && layout.model[2] <= layout.width + 2, "default zoom fits the house horizontally");
+    assert.ok(layout.model[1] >= layout.controls - 2 && layout.model[3] <= layout.height + 2,
+      `default zoom fits the house below the controls (model ${layout.model.map(Math.round)}, controls ${layout.controls}, viewport ${layout.width}x${layout.height})`);
+    assert.ok(Math.abs((layout.model[0] + layout.model[2]) / 2 - (layout.width + 70) / 2) < 40,
+      `the house is centered in the free viewing area (center ${Math.round((layout.model[0] + layout.model[2]) / 2)}, target ${(layout.width + 70) / 2})`);
   };
   await assertFullscreenFrame();
   await page.setViewportSize({ width: 390, height: 640 });

@@ -96,6 +96,67 @@ const pointsAttr = (points: readonly Pt[]) =>
   points.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join(" ");
 const poly3Attr = (points: readonly Point3D[]) => pointsAttr(points.map(project3));
 
+type GardenPlant = {
+  x: number;
+  y: number;
+  size: number;
+  angle: number;
+  tone: number;
+};
+
+type GardenSpot = {
+  x: number;
+  y: number;
+  radius: number;
+};
+
+function seededRandom(seed: number) {
+  let value = seed >>> 0;
+  return () => {
+    value = (1664525 * value + 1013904223) >>> 0;
+    return value / 4294967296;
+  };
+}
+
+/** A deterministic decorative grove in model coordinates, outside the building footprint. */
+function makeGarden(points: readonly RoomPoint[]): { center: RoomPoint; radius: number; grass: GardenPlant[]; bushes: GardenPlant[]; flowers: GardenPlant[] } {
+  const bounds = polygonBounds(points);
+  const cx = (bounds.minX + bounds.maxX) / 2;
+  const cy = (bounds.minY + bounds.maxY) / 2;
+  const radius = Math.max(bounds.width, bounds.height) * 0.66 + 1.1;
+  const random = seededRandom(Math.round((cx + cy + radius) * 1000));
+  const spots: GardenSpot[] = [];
+  const grass: GardenPlant[] = [];
+  const bushes: GardenPlant[] = [];
+  const flowers: GardenPlant[] = [];
+  const houseRadius = Math.max(bounds.width, bounds.height) * 0.52 + 0.25;
+  for (let i = 0; i < 200; i++) {
+    const angle = random() * Math.PI * 2;
+    const distance = Math.sqrt(random()) * radius * 0.94;
+    const x = Math.cos(angle) * distance;
+    const y = Math.sin(angle) * distance;
+    if (Math.hypot(x - cx, y - cy) < houseRadius) continue;
+    if (random() < 0.09 && spots.every((spot) => Math.hypot(spot.x - x, spot.y - y) > 0.75)) {
+      spots.push({ x, y, radius: 0.18 + random() * 0.08 });
+    } else if (grass.length < 130) {
+      grass.push({ x, y, size: 0.12 + random() * 0.09, angle: random() * Math.PI * 2, tone: random() });
+    }
+  }
+  spots.forEach((spot, i) => {
+    bushes.push({ ...spot, size: spot.radius, angle: i * 1.7, tone: i % 3 });
+    flowers.push({ x: spot.x + spot.radius * 0.3, y: spot.y - spot.radius * 0.2, size: spot.radius * 0.45, angle: i * 2.3, tone: i % 4 });
+  });
+  return { center: { x: cx, y: cy }, radius, grass, bushes, flowers };
+}
+
+function gardenEllipse(center: RoomPoint, radius: number) {
+  return Array.from({ length: 48 }, (_, i) => {
+    const angle = (i * Math.PI * 2) / 48;
+    const p = project({ x: center.x + Math.cos(angle) * radius, y: center.y + Math.sin(angle) * radius }, -0.015);
+    return p;
+  });
+}
+
 function projectedBounds(points: readonly Point3D[]) {
   return polygonBounds(points.map((point) => {
     const [x, y] = project3(point);
@@ -109,17 +170,22 @@ function boundsOverlap(a: ReturnType<typeof projectedBounds>, b: ReturnType<type
 
 function fitViewBox(
   bounds: ReturnType<typeof projectedBounds>,
-  frame: { width: number; height: number },
+  frame: { width: number; height: number; offsetX?: number },
   zoom: number,
   viewport?: { width: number; height: number; controlsHeight: number } | null,
 ) {
   let width = frame.width / zoom;
   let height = frame.height / zoom;
   if (viewport && viewport.width > 16 && viewport.height > 0) {
-    const marginY = Math.min(viewport.height * 0.24, viewport.controlsHeight + 8);
-    const scale = Math.min((viewport.width - 16) / frame.width, (viewport.height - 2 * marginY) / frame.height) * zoom;
+    const topMargin = viewport.controlsHeight + 52;
+    const safeHeight = Math.max(120, viewport.height - topMargin - 10);
+    const scale = Math.min((viewport.width - 32) / frame.width, (safeHeight - 80) / frame.height) * zoom;
     width = viewport.width / scale;
     height = viewport.height / scale;
+    const shiftX = (frame.offsetX ?? 0) * width / viewport.width;
+    const viewCenterX = (bounds.minX + bounds.maxX) / 2 - shiftX;
+    const viewCenterY = (bounds.minY + bounds.maxY) / 2 - height * topMargin / viewport.height;
+    return `${viewCenterX - width / 2} ${viewCenterY - height / 2} ${width} ${height}`;
   }
   return `${(bounds.minX + bounds.maxX - width) / 2} ${(bounds.minY + bounds.maxY - height) / 2} ${width} ${height}`;
 }
@@ -494,6 +560,7 @@ export default function SidingPerimeter3D({
       startSegments: startSegmentsMm(Math.round((gables[index]?.width ?? input.facadeLength) * 1000), input.openings),
     }] : []);
 
+    const garden = makeGarden(points);
     const vertexTrims = points.map((_, vertex) => {
       const previous = (vertex + n - 1) % n;
       if (!included[previous] && !included[vertex]) return null;
@@ -502,17 +569,33 @@ export default function SidingPerimeter3D({
       return { trim, color: getTrimColor(inputs[included[previous] ? previous : vertex], part) };
     });
 
-    // Use a rotation-independent scale and center each frame on the projected house.
+    // Use a rotation-independent scale and center each frame on the projected house and garden.
     const shadow = points.map(({ x, y }) => ({ x: x * 1.06, y: y * 1.06, z: -0.03 }));
-    const upper = walls.flatMap(({ index, profile }) => profile.map(({ x, z }) => wallPoint(points[index], points[(index + 1) % n], x, z)));
-    const highest = Math.max(0, ...upper.map(({ x, y, z }) => z + Math.hypot(x, y) / Math.SQRT2),
-      ...(roof?.faces.flatMap(({ points }) => points.map(({ x, y, z }) => z + Math.hypot(x, y) / Math.SQRT2)) ?? []));
-    const radius = Math.max(0.5, ...shadow.map(({ x, y }) => Math.hypot(x, y)));
+    const ring = (radius: number, z: number) => Array.from({ length: 48 }, (_, i) => {
+      const angle = i * Math.PI * 2 / 48;
+      return { x: garden.center.x + Math.cos(angle) * radius, y: garden.center.y + Math.sin(angle) * radius, z };
+    });
+    const gardenBounds = [
+      ...ring(garden.radius, -0.02),
+      ...garden.grass.map((plant) => ({ ...plant, z: plant.size })),
+      ...garden.bushes.map((plant) => ({ ...plant, z: plant.size })),
+      ...garden.flowers.map((plant) => ({ ...plant, z: plant.size })),
+    ];
+    const visibleBounds = projectedBounds([...shadow, ...gardenBounds]);
+    const highest = Math.max(
+      0,
+      ...walls.flatMap(({ index, profile }) => profile.map(({ x, z }) => {
+        const point = wallPoint(points[index], points[(index + 1) % n], x, z);
+        return z + Math.hypot(point.x, point.y) / Math.SQRT2;
+      })),
+      ...(roof?.faces.flatMap(({ points }) => points.map(({ x, y, z }) => z + Math.hypot(x, y) / Math.SQRT2)) ?? []),
+    );
     const frame = {
-      width: 2 * radius * Math.SQRT2 * COS30 * SCALE + 14,
-      height: (highest + radius / Math.SQRT2 + 0.03) * SCALE + 14,
+      width: visibleBounds.maxX - visibleBounds.minX + 14,
+      height: Math.max(visibleBounds.maxY - visibleBounds.minY, highest * SCALE + 14) + 42,
+      offsetX: 0,
     };
-    return { points, walls, shadow, vertexTrims, roof, includedCount, frame };
+    return { points, walls, shadow, vertexTrims, roof, includedCount, frame, garden };
   }, [perimeter, fallback, prices]);
 
   const scene = useMemo(() => {
@@ -522,6 +605,13 @@ export default function SidingPerimeter3D({
     const centered = model.points.map((point) => rotatePoint(point, cos, sin));
     const rotate3 = (point: Point3D) => ({ ...rotatePoint(point, cos, sin), z: point.z });
     const shadow = model.shadow.map(rotate3);
+    const garden = {
+      ...model.garden,
+      center: rotatePoint(model.garden.center, cos, sin),
+      grass: model.garden.grass.map((plant) => ({ ...plant, ...rotatePoint(plant, cos, sin) })),
+      bushes: model.garden.bushes.map((plant) => ({ ...plant, ...rotatePoint(plant, cos, sin) })),
+      flowers: model.garden.flowers.map((plant) => ({ ...plant, ...rotatePoint(plant, cos, sin) })),
+    };
     const walls = sortWallsBackToFront(model.walls.flatMap((wall) => {
       const { index, profile } = wall;
       const normal = outwardEdgeNormal(centered, index);
@@ -546,10 +636,21 @@ export default function SidingPerimeter3D({
       const depth = points.reduce((sum, point) => sum + point.x + point.y + point.z, 0) / 3;
       return { ...face, points, depth, occluders, bounds };
     }).sort((a, b) => a.depth - b.depth);
+    const ringNow = (radius: number, z: number) => Array.from({ length: 48 }, (_, i) => {
+      const angle = i * Math.PI * 2 / 48;
+      const p = project({ x: garden.center.x + Math.cos(angle) * radius, y: garden.center.y + Math.sin(angle) * radius }, z);
+      return { ...garden.center, z: 0, x: p[0], y: p[1] };
+    });
+    const gardenEdge = [
+      ...ringNow(garden.radius, -0.015),
+      ...garden.grass.map((plant) => ({ ...plant, z: plant.size * 1.15 })),
+      ...garden.bushes.map((plant) => ({ ...plant, z: plant.size * 1.3 })),
+      ...garden.flowers.map((plant) => ({ ...plant, z: plant.size * 2 })),
+    ];
     const bounds = projectedBounds([
-      ...shadow, ...walls.flatMap((wall) => wall.outline), ...roofFaces.flatMap((face) => face.points),
+      ...shadow, ...walls.flatMap((wall) => wall.outline), ...roofFaces.flatMap((face) => face.points), ...gardenEdge,
     ]);
-    return { centered, shadow, walls, roofFaces, bounds };
+    return { centered, shadow, walls, roofFaces, garden, bounds };
   }, [model, showRoof, yaw]);
 
   const onPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -647,6 +748,13 @@ export default function SidingPerimeter3D({
         </defs>
 
         <g data-siding-3d-model="true">
+          <g data-testid="siding-3d-garden" data-grass-count={scene.garden.grass.length} data-bush-count={scene.garden.bushes.length} data-flower-count={scene.garden.flowers.length}>
+            <polygon points={pointsAttr(gardenEllipse(scene.garden.center, scene.garden.radius))} fill="#d8e9a9" stroke="#a8c86a" strokeWidth="1.4" />
+            <polygon points={pointsAttr(gardenEllipse(scene.garden.center, scene.garden.radius * 0.97))} fill="#e8f3c9" fillOpacity="0.5" />
+            {scene.garden.grass.map((plant, i) => renderGrass(plant, i))}
+            {scene.garden.bushes.map((plant, i) => renderBush(plant, i))}
+            {scene.garden.flowers.map((plant, i) => renderFlower(plant, i))}
+          </g>
           <polygon points={poly3Attr(scene.shadow)} fill="#20282b" fillOpacity="0.08" />
           <polygon
             points={pointsAttr(scene.centered.map((point) => project(point, 0)))}
@@ -677,6 +785,74 @@ export default function SidingPerimeter3D({
       </svg>
     );
   };
+
+  function renderGrass(plant: GardenPlant, index: number) {
+    const blades = [0, 1, 2].map((blade) => {
+      const angle = plant.angle + blade * 2.1;
+      const lean = Math.cos(angle) * plant.size * 0.32;
+      const base = { x: plant.x + Math.sin(angle) * plant.size * 0.14, y: plant.y, z: -0.01 };
+      const tip = { x: base.x + lean, y: base.y + Math.sin(angle) * plant.size * 0.1, z: plant.size * (0.8 + blade * 0.16) };
+      return [project3({ ...base }), project3({ ...tip })];
+    });
+    return (
+      <g key={`grass-${index}`} data-siding-3d-grass={index} stroke={["#4f8f35", "#6da844", "#3f7b2e"][index % 3]} strokeWidth={Math.max(0.8, plant.size * 0.16)} strokeLinecap="round">
+        {blades.map(([a, b], i) => <line key={i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} />)}
+      </g>
+    );
+  }
+
+  function renderBush(plant: GardenPlant, index: number) {
+    const shades = [["#3e8b40", "#6dba56", "#2f7135"], ["#418943", "#70bd58", "#316f38"], ["#4b8c3e", "#7cc25f", "#39732f"]][plant.tone % 3];
+    const spheres = [
+      { dx: 0, dy: 0, dz: 0.72, r: 0.95 },
+      { dx: -0.52, dy: 0.08, dz: 0.56, r: 0.7 },
+      { dx: 0.5, dy: -0.05, dz: 0.58, r: 0.72 },
+      { dx: 0, dy: 0.48, dz: 0.52, r: 0.66 },
+    ];
+    return (
+      <g key={`bush-${index}`} data-siding-3d-bush={index}>
+        <ellipse cx={project(plant, -0.01)[0]} cy={project(plant, -0.01)[1]} rx={plant.size * 1.35 * COS30 * SCALE} ry={plant.size * 0.68 * SCALE} fill="#2f5a2c" fillOpacity="0.25" />
+        <path d={`M ${project3({ ...plant, z: 0 })[0]} l ${-plant.size * 0.16 * COS30 * SCALE} ${-plant.size * 0.3 * SCALE} l ${plant.size * 0.32 * COS30 * SCALE} 0 Z`} fill="#7a5336" />
+        {spheres.map((sphere, i) => {
+          const center = project({ x: plant.x + sphere.dx * plant.size, y: plant.y + sphere.dy * plant.size }, sphere.dz * plant.size);
+          const rx = sphere.r * plant.size * SCALE * 0.82;
+          const ry = sphere.r * plant.size * SCALE * 0.72;
+          return (
+            <g key={i}>
+              <ellipse cx={center[0]} cy={center[1] + ry * 0.18} rx={rx} ry={ry * 0.84} fill={shades[2]} />
+              <ellipse cx={center[0]} cy={center[1]} rx={rx} ry={ry} fill={shades[0]} />
+              <ellipse cx={center[0] - rx * 0.24} cy={center[1] - ry * 0.3} rx={rx * 0.62} ry={ry * 0.55} fill={shades[1]} fillOpacity="0.85" />
+              {[0, 1, 2].map((leaf) => {
+                const a = plant.angle + i + leaf * 2.2;
+                const lx = center[0] + Math.cos(a) * rx * 0.52;
+                const ly = center[1] + Math.sin(a) * ry * 0.5;
+                return <ellipse key={leaf} cx={lx} cy={ly} rx={rx * 0.26} ry={ry * 0.18} fill={shades[leaf % 2]} transform={`rotate(${a * 30} ${lx} ${ly})`} />;
+              })}
+            </g>
+          );
+        })}
+      </g>
+    );
+  }
+
+  function renderFlower(plant: GardenPlant, index: number) {
+    const center = project(plant, plant.size * 1.5);
+    const petals = ["#ffcb05", "#f47fa8", "#fff5df", "#a78bfa"][plant.tone % 4];
+    const radius = plant.size * 0.62 * SCALE;
+    const stemBase = project(plant, 0);
+    return (
+      <g key={`flower-${index}`} data-siding-3d-flower={index}>
+        <line x1={stemBase[0]} y1={stemBase[1]} x2={center[0]} y2={center[1] + radius * 0.35} stroke="#3f8437" strokeWidth={Math.max(0.8, plant.size * 0.22)} strokeLinecap="round" />
+        {[0, 1, 2, 3, 4].map((petal) => {
+          const angle = (petal * Math.PI * 2) / 5 + plant.angle;
+          return <ellipse key={petal} cx={center[0] + Math.cos(angle) * radius * 0.62} cy={center[1] + Math.sin(angle) * radius * 0.48} rx={radius * 0.52} ry={radius * 0.42} fill={petals} stroke="#ffffff" strokeOpacity="0.5" strokeWidth="0.4" />;
+        })}
+        <ellipse cx={center[0] - radius * 0.14} cy={center[1] - radius * 0.16} rx={radius * 0.42} ry={radius * 0.36} fill="#fff6c9" fillOpacity="0.7" />
+        <circle cx={center[0]} cy={center[1]} r={radius * 0.34} fill="#e39f12" />
+        <circle cx={center[0] - radius * 0.1} cy={center[1] - radius * 0.1} r={radius * 0.1} fill="#fff7cd" />
+      </g>
+    );
+  }
 
   function renderWall(wall: PreparedWall, clipId: string) {
     const n = perimeter.points.length;
