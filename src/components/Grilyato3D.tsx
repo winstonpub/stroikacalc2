@@ -22,7 +22,6 @@
  * ========================================================================= */
 
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import * as THREE from "three";
 import { createPortal } from "react-dom";
 import {
   Box,
@@ -291,7 +290,6 @@ export type ScenePrimitive =
       fill: string;
       stroke?: string;
       strokeWidth?: number;
-      webglFallbackOnly?: boolean;
       tag?: "wall" | "plenum" | "angle" | "floor" | "slab" | "barSide" | "barBottom" | "light" | "shadow";
     }
   | {
@@ -305,7 +303,6 @@ export type ScenePrimitive =
       strokeWidth?: number;
       pattern?: "light";
       glow?: boolean;
-      webglFallbackOnly?: boolean;
       /** Экранный якорь градиента свечения (общий для всех контуров светильника). */
       grad?: { cx: number; cy: number; r: number };
       tag?: "light" | "wallFinish" | "barSide";
@@ -316,7 +313,6 @@ export type ScenePrimitive =
       b: V3;
       color: string;
       width: number;
-      webglFallbackOnly?: boolean;
       tag?: "wallEdge" | "floorSeam" | "hanger" | "lightFrame" | "barBottom";
     };
 
@@ -340,7 +336,6 @@ export interface Scene {
   cx: number;
   cy: number;
   camPos: V3;
-  camera: Cam;
   camHeightM: number;
   plenumM: number;
   viewMode: Grilyato3DViewMode;
@@ -351,10 +346,6 @@ export interface Scene {
   floorHex: string;
   floorType: GrilyatoFloorType;
   lightCount: number;
-  profiles: Bar2D[];
-  profileStationsX: number[];
-  profileStationsZ: number[];
-  profileColor: string;
 }
 
 function getRoomPolygon(input: CalcInput, plan: GrilyatoPlanLayout): RoomPoint[] {
@@ -485,7 +476,6 @@ interface Bar2D {
   /** Нижняя и верхняя отметка рейки по высоте (по умолчанию ceilBotY..ceilTopY, высота 40 мм). */
   yBot?: number;
   yTop?: number;
-  profileKind?: "carrier" | "mom" | "dad";
 }
 
 /** Светильник 600×600 — те же поля, что и на странице «Армстронг» (LuminaireFragments). */
@@ -1565,7 +1555,6 @@ export function buildScene(
     end: number,
     yBot?: number,
     yTop?: number,
-    profileKind?: Bar2D["profileKind"],
   ) => {
     const a0 = Math.min(start, end);
     const a1 = Math.max(start, end);
@@ -1574,7 +1563,7 @@ export function buildScene(
     for (const [c0, c1] of segs) {
       const s0 = Math.max(a0, c0);
       const s1 = Math.min(a1, c1);
-      if (s1 - s0 > 0.005) bars.push({ axis, pos, start: s0, end: s1, yBot, yTop, profileKind });
+      if (s1 - s0 > 0.005) bars.push({ axis, pos, start: s0, end: s1, yBot, yTop });
     }
   };
 
@@ -1617,7 +1606,7 @@ export function buildScene(
         intervals = subtractIntervals(intervals, cuts);
       }
       for (const [z1, z2] of intervals) {
-        if (z2 - z1 > 0.005) bars.push({ axis: "z", pos: x, start: z1, end: z2, profileKind: "mom" });
+        if (z2 - z1 > 0.005) bars.push({ axis: "z", pos: x, start: z1, end: z2 });
       }
     }
     for (const zMm of ribZs) {
@@ -1634,7 +1623,7 @@ export function buildScene(
         intervals = subtractIntervals(intervals, cuts);
       }
       for (const [x1, x2] of intervals) {
-        if (x2 - x1 > 0.005) bars.push({ axis: "x", pos: z, start: x1, end: x2, profileKind: "dad" });
+        if (x2 - x1 > 0.005) bars.push({ axis: "x", pos: z, start: x1, end: x2 });
       }
     }
   } else {
@@ -1692,7 +1681,7 @@ export function buildScene(
           const pos = (horizontal ? s.y1Mm : s.x1Mm) / 1000;
           const a0 = (horizontal ? s.x1Mm : s.y1Mm) / 1000;
           const a1 = (horizontal ? s.x2Mm : s.y2Mm) / 1000;
-          pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, undefined, undefined, "carrier");
+          pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su);
         }
       }
     }
@@ -1727,7 +1716,7 @@ export function buildScene(
         const a0 = (horizontal ? s.y1Mm : s.x1Mm) / 1000;
         const a1 = (horizontal ? s.y2Mm : s.x2Mm) / 1000;
         const dy = -(1 - su) * 0.12;
-        pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, ceilBotY + dy, ceilTopY + dy, "carrier");
+        pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, ceilBotY + dy, ceilTopY + dy);
       }
     }
 
@@ -1746,7 +1735,7 @@ export function buildScene(
         const a0 = (isVert ? s.y1Mm : s.x1Mm) / 1000;
         const a1 = (isVert ? s.y2Mm : s.x2Mm) / 1000;
         const dy = -(1 - su) * 0.12;
-        pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, ceilBotY + dy, ceilTopY + dy, "carrier");
+        pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, ceilBotY + dy, ceilTopY + dy);
       }
     }
 
@@ -1840,7 +1829,7 @@ export function buildScene(
               const yt = ceilTopY + dy;
               for (const xMm of xInnerLines) {
                 if (xMm > plan.colBreaksMm[col] && xMm < plan.colBreaksMm[col + 1]) {
-                  pushClippedBar("z", xMm / 1000, z0, z1, yb, yt, "mom");
+                  pushClippedBar("z", xMm / 1000, z0, z1, yb, yt);
                 }
               }
             }
@@ -1862,7 +1851,7 @@ export function buildScene(
               const yt = ceilTopY + dy;
               for (const zMm of zInnerLines) {
                 if (zMm > plan.rowBreaksMm[row] && zMm < plan.rowBreaksMm[row + 1]) {
-                  pushClippedBar("x", zMm / 1000, x0, x1, yb, yt, "dad");
+                  pushClippedBar("x", zMm / 1000, x0, x1, yb, yt);
                 }
               }
             }
@@ -1872,11 +1861,11 @@ export function buildScene(
         // Установленные кассеты объединяются в длинные рейки по каждой линии (для 60 fps)
         for (const [xMm, raw] of settledX.entries()) {
           const x = xMm / 1000;
-          for (const [z0, z1] of mergeIntervals(raw)) pushClippedBar("z", x, z0, z1, undefined, undefined, "mom");
+          for (const [z0, z1] of mergeIntervals(raw)) pushClippedBar("z", x, z0, z1);
         }
         for (const [zMm, raw] of settledZ.entries()) {
           const z = zMm / 1000;
-          for (const [x0, x1] of mergeIntervals(raw)) pushClippedBar("x", z, x0, x1, undefined, undefined, "dad");
+          for (const [x0, x1] of mergeIntervals(raw)) pushClippedBar("x", z, x0, x1);
         }
 
         // Пограничные линии модулей дорисовываются только при полной сборке (не при показе одной «Мамы»/«Папы»)
@@ -1893,7 +1882,7 @@ export function buildScene(
               intervals = subtractIntervals(intervals, cuts);
             }
             for (const [z1, z2] of intervals) {
-              if (z2 - z1 > 0.005) bars.push({ axis: "z", pos: x, start: z1, end: z2, profileKind: "mom" });
+              if (z2 - z1 > 0.005) bars.push({ axis: "z", pos: x, start: z1, end: z2 });
             }
           }
         }
@@ -1910,7 +1899,7 @@ export function buildScene(
               intervals = subtractIntervals(intervals, cuts);
             }
             for (const [x1, x2] of intervals) {
-              if (x2 - x1 > 0.005) bars.push({ axis: "x", pos: z, start: x1, end: x2, profileKind: "dad" });
+              if (x2 - x1 > 0.005) bars.push({ axis: "x", pos: z, start: x1, end: x2 });
             }
           }
         }
@@ -1920,14 +1909,14 @@ export function buildScene(
           for (const xMm of ribXs) {
             if (!keepX(xMm) || (anim!.isFiltered && modSetX.has(xMm))) continue;
             const x = xMm / 1000;
-            pushClippedBar("z", x, 0, W * easeOutCubic(momProg), undefined, undefined, "mom");
+            pushClippedBar("z", x, 0, W * easeOutCubic(momProg));
           }
         }
         if (dadProg > 0) {
           for (const zMm of ribZs) {
             if (!keepZ(zMm) || (anim!.isFiltered && modSetZ.has(zMm))) continue;
             const z = zMm / 1000;
-            pushClippedBar("x", z, 0, L * easeOutCubic(dadProg), undefined, undefined, "dad");
+            pushClippedBar("x", z, 0, L * easeOutCubic(dadProg));
           }
         }
       }
@@ -1945,7 +1934,6 @@ export function buildScene(
     opts?: {
       stroke?: string;
       strokeWidth?: number;
-      webglFallbackOnly?: boolean;
       tag?: Extract<ScenePrimitive, { kind: "poly" }>["tag"];
     },
   ) => {
@@ -1957,7 +1945,6 @@ export function buildScene(
       fill,
       stroke: opts?.stroke ?? fill,
       strokeWidth: opts?.strokeWidth ?? 0.65,
-      webglFallbackOnly: opts?.webglFallbackOnly,
       tag: opts?.tag,
     };
     items.push(item);
@@ -1972,7 +1959,6 @@ export function buildScene(
     opts?: {
       minPx?: number;
       maxPx?: number;
-      webglFallbackOnly?: boolean;
       tag?: Extract<ScenePrimitive, { kind: "line" }>["tag"];
     },
   ) => {
@@ -1986,7 +1972,6 @@ export function buildScene(
       b: seg[1],
       color,
       width,
-      webglFallbackOnly: opts?.webglFallbackOnly,
       tag: opts?.tag,
     };
     items.push(item);
@@ -2352,7 +2337,7 @@ export function buildScene(
       polys.push({ kind: "poly", cam: clipped, fill: sd.fill, strokeWidth: 0, tag: "barSide" });
       if (sideBatch?.fill === sd.fill) sideBatch.subs.push(clipped);
       else {
-        sideBatch = { kind: "path", subs: [clipped], fill: sd.fill, tag: "barSide", webglFallbackOnly: true };
+        sideBatch = { kind: "path", subs: [clipped], fill: sd.fill, tag: "barSide" };
         items.push(sideBatch);
       }
     }
@@ -2360,7 +2345,7 @@ export function buildScene(
     // 7. Нижние грани всех реек и направляющих шириной ровно 10 мм
     bottomDraws.sort((u, v) => (Math.abs(v.yBot - u.yBot) > 0.002 ? v.yBot - u.yBot : v.dist - u.dist));
     for (const bd of bottomDraws) {
-      emitPoly(bd.pts, pal.bottom, { stroke: pal.bottom, strokeWidth: 0.42, tag: "barBottom", webglFallbackOnly: true });
+      emitPoly(bd.pts, pal.bottom, { stroke: pal.bottom, strokeWidth: 0.42, tag: "barBottom" });
     }
     /* На дальнем плане полки реек могут стать тоньше пикселя. Подчёркиваем их осевой линией,
        но у ячейки 75×75 на ближнем плане полки уже достаточно широкие: дополнительная линия
@@ -2381,7 +2366,6 @@ export function buildScene(
         minPx: bd.frame ? 1.55 : 1.1,
         maxPx: 6,
         tag: "barBottom",
-        webglFallbackOnly: true,
       });
     }
 
@@ -2571,7 +2555,6 @@ export function buildScene(
     cx: VIEW_W / 2,
     cy: VIEW_H / 2,
     camPos,
-    camera: cam,
     camHeightM: camY,
     plenumM,
     viewMode,
@@ -2582,26 +2565,11 @@ export function buildScene(
     floorHex,
     floorType,
     lightCount: lightRectsM.length,
-    profiles: bars,
-    profileStationsX: Array.from(keptX, (mm) => mm / 1000),
-    profileStationsZ: Array.from(keptZ, (mm) => mm / 1000),
-    profileColor: pal.bottom,
   };
 }
 
-/* SVG оставлен запасным режимом для браузеров без WebGL. */
-type SceneCanvasProps = {
-  scene: Scene;
-  ariaLabel: string;
-  onPointerDown: (e: ReactPointerEvent<Element>) => void;
-  onPointerMove: (e: ReactPointerEvent<Element>) => void;
-  onEndDrag: () => void;
-  onDoubleClick: () => void;
-  onWheelZoom?: (deltaY: number) => void;
-  className?: string;
-};
-
-function SvgSceneCanvas({
+/* БЛОК: Отрисовка SVG-сцены (SceneCanvas) — общая для предпросмотра и полноэкранного окна */
+function SceneCanvas({
   scene,
   ariaLabel,
   onPointerDown,
@@ -2610,7 +2578,18 @@ function SvgSceneCanvas({
   onDoubleClick,
   onWheelZoom,
   className,
-}: SceneCanvasProps) {
+}: {
+  scene: Scene;
+  ariaLabel: string;
+  onPointerDown: (e: ReactPointerEvent<SVGSVGElement>) => void;
+  onPointerMove: (e: ReactPointerEvent<SVGSVGElement>) => void;
+  onEndDrag: () => void;
+  onDoubleClick: () => void;
+  /** Колесо мыши над 3D-просмотром масштабирует камеру (с ограничениями). Передаётся только
+   *  полноэкранному окну: в закреплённой карточке колесо листает страницу. */
+  onWheelZoom?: (deltaY: number) => void;
+  className?: string;
+}) {
   const sx = (p: V3) => scene.cx + (scene.K * p[0]) / p[2];
   const sy = (p: V3) => scene.cy - (scene.K * p[1]) / p[2];
   const pt = (p: V3) => `${sx(p).toFixed(1)} ${sy(p).toFixed(1)}`;
@@ -2777,443 +2756,6 @@ function SvgSceneCanvas({
       <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={`url(#g3d-stage-vignette-${uid})`} pointerEvents="none" />
     </svg>
   );
-}
-
-/* Реальный WebGL-рендер поверх той же точной 3D-геометрии, которую строит buildScene. */
-function makeStudioEnvironment() {
-  const image = document.createElement("canvas");
-  image.width = 1024;
-  image.height = 512;
-  const ctx = image.getContext("2d");
-  if (!ctx) throw new Error("Canvas environment is unavailable");
-
-  const sky = ctx.createLinearGradient(0, 0, 0, image.height);
-  sky.addColorStop(0, "#182126");
-  sky.addColorStop(0.28, "#5c6870");
-  sky.addColorStop(0.52, "#d8dfe0");
-  sky.addColorStop(0.68, "#818b8e");
-  sky.addColorStop(1, "#252d31");
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, image.width, image.height);
-
-  const softbox = (x: number, y: number, width: number, height: number, alpha: number) => {
-    ctx.save();
-    ctx.shadowColor = `rgba(255, 247, 225, ${alpha})`;
-    ctx.shadowBlur = 34;
-    ctx.fillStyle = `rgba(255, 248, 229, ${alpha})`;
-    ctx.fillRect(x, y, width, height);
-    ctx.restore();
-  };
-  softbox(112, 95, 190, 18, 0.88);
-  softbox(405, 72, 220, 14, 0.82);
-  softbox(741, 112, 156, 20, 0.7);
-  softbox(318, 336, 240, 13, 0.32);
-  const texture = new THREE.CanvasTexture(image);
-  texture.mapping = THREE.EquirectangularReflectionMapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-function toThreePoint(point: V3) {
-  return new THREE.Vector3(point[0], point[1], -point[2]);
-}
-
-function pushTriangle(target: number[], a: any, b: any, c: any) {
-  target.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-}
-
-/** Adds a closed thin-sheet plate to a camera-space mesh and clips it at the near plane. */
-function appendProfilePlate(
-  target: number[], camera: Cam,
-  x0: number, y0: number, z0: number,
-  x1: number, y1: number, z1: number,
-) {
-  if (x1 - x0 < 1e-6 || y1 - y0 < 1e-6 || z1 - z0 < 1e-6) return;
-  const vertices: V3[] = [
-    [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
-    [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
-  ];
-  const faces = [
-    [0, 3, 2, 1], [4, 5, 6, 7], [0, 4, 7, 3],
-    [1, 2, 6, 5], [0, 1, 5, 4], [3, 7, 6, 2],
-  ];
-  for (const face of faces) {
-    const clipped = clipPolyNear(face.map((index) => toCam(vertices[index], camera)));
-    if (clipped.length < 3) continue;
-    const first = toThreePoint(clipped[0]);
-    for (let i = 1; i < clipped.length - 1; i++) {
-      pushTriangle(target, first, toThreePoint(clipped[i]), toThreePoint(clipped[i + 1]));
-    }
-  }
-}
-
-/** Splits a rail span around the half-lap slots that receive the perpendicular profile. */
-function profileIntervals(start: number, end: number, stations: number[], slotWidth: number): [number, number][] {
-  const half = slotWidth / 2;
-  let cursor = start;
-  const visible: [number, number][] = [];
-  const cuts = stations
-    .filter((station) => station - half > start + 0.0005 && station + half < end - 0.0005)
-    .sort((a, b) => a - b);
-  for (const station of cuts) {
-    const cutStart = station - half;
-    const cutEnd = station + half;
-    if (cutStart > cursor + 1e-5) visible.push([cursor, cutStart]);
-    cursor = Math.max(cursor, cutEnd);
-  }
-  if (end > cursor + 1e-5) visible.push([cursor, end]);
-  return visible;
-}
-
-/** Thin U channels; the two grid directions receive matching half-height slots. */
-function appendGrilyatoProfile(target: number[], camera: Cam, scene: Scene, bar: Bar2D) {
-  const sheet = 0.00035;
-  const width = scene.barWidthM;
-  const half = width / 2;
-  const yBot = bar.yBot ?? ROOM_HEIGHT_M - scene.barHeightM;
-  const yTop = bar.yTop ?? ROOM_HEIGHT_M;
-  const middle = (yBot + yTop) / 2;
-  if (yTop - yBot < sheet * 4 || bar.end - bar.start < 0.005) return;
-
-  // Mama is open upward; papa is turned over. Their complementary half-slots lock at each crossing.
-  const lowerBase = bar.profileKind !== "dad";
-  const slotsVisible = scene.profiles.length <= 240;
-  const stations = !slotsVisible
-    ? []
-    : bar.profileKind === "mom"
-    ? scene.profileStationsZ
-    : bar.profileKind === "dad"
-      ? scene.profileStationsX
-      : [];
-  // The cut is only as wide as the sheet thickness; a 10 mm notch would be physically wrong.
-  const clearSpans = profileIntervals(bar.start, bar.end, stations, sheet * 1.35);
-  const fullSpan: [number, number][] = [[bar.start, bar.end]];
-  const lowerWebSpans = lowerBase ? fullSpan : clearSpans;
-  const upperWebSpans = lowerBase ? clearSpans : fullSpan;
-  const baseY0 = lowerBase ? yBot : yTop - sheet;
-  const baseY1 = lowerBase ? yBot + sheet : yTop;
-
-  const addSideWebs = (lo: number, hi: number, spans: [number, number][]) => {
-    for (const [a, b] of spans) {
-      if (bar.axis === "z") {
-        appendProfilePlate(target, camera, bar.pos - half, lo, a, bar.pos - half + sheet, hi, b);
-        appendProfilePlate(target, camera, bar.pos + half - sheet, lo, a, bar.pos + half, hi, b);
-      } else {
-        appendProfilePlate(target, camera, a, lo, bar.pos - half, b, hi, bar.pos - half + sheet);
-        appendProfilePlate(target, camera, a, lo, bar.pos + half - sheet, b, hi, bar.pos + half);
-      }
-    }
-  };
-
-  if (bar.axis === "z") {
-    appendProfilePlate(target, camera, bar.pos - half, baseY0, bar.start, bar.pos + half, baseY1, bar.end);
-  } else {
-    appendProfilePlate(target, camera, bar.start, baseY0, bar.pos - half, bar.end, baseY1, bar.pos + half);
-  }
-  addSideWebs(yBot + (lowerBase ? sheet : 0), middle, lowerWebSpans);
-  addSideWebs(middle, yTop - (lowerBase ? 0 : sheet), upperWebSpans);
-}
-
-function addTubeSegment(target: number[], aCam: V3, bCam: V3, pixelWidth: number, focal: number) {
-  const a = toThreePoint(aCam);
-  const b = toThreePoint(bCam);
-  const axis = b.clone().sub(a);
-  const depth = Math.max(0.16, (aCam[2] + bCam[2]) / 2);
-  const radius = Math.max(0.0007, (pixelWidth * depth) / focal / 2);
-  if (axis.lengthSq() < 1e-10) return;
-  const direction = axis.clone().normalize();
-  const reference = Math.abs(direction.y) < 0.92
-    ? new THREE.Vector3(0, 1, 0)
-    : new THREE.Vector3(1, 0, 0);
-  const u = new THREE.Vector3().crossVectors(direction, reference).normalize().multiplyScalar(radius);
-  const v = new THREE.Vector3().crossVectors(direction, u).normalize().multiplyScalar(radius);
-  const sides = 6;
-  for (let i = 0; i < sides; i++) {
-    const a0 = (i / sides) * Math.PI * 2;
-    const a1 = ((i + 1) / sides) * Math.PI * 2;
-    const o0 = u.clone().multiplyScalar(Math.cos(a0)).addScaledVector(v, Math.sin(a0));
-    const o1 = u.clone().multiplyScalar(Math.cos(a1)).addScaledVector(v, Math.sin(a1));
-    pushTriangle(target, a.clone().add(o0), b.clone().add(o0), b.clone().add(o1));
-    pushTriangle(target, a.clone().add(o0), b.clone().add(o1), a.clone().add(o1));
-  }
-}
-
-function materialFor(tag: string, fill: string, glowing: boolean) {
-  const color = new THREE.Color(fill);
-  if (glowing) {
-    return new THREE.MeshBasicMaterial({ color, toneMapped: false, side: THREE.DoubleSide });
-  }
-
-  const metal = tag === "barSide" || tag === "barBottom" || tag === "angle";
-  const darkMetal = metal && luminance(fill) < 0.25;
-  return new THREE.MeshPhysicalMaterial({
-    color,
-    metalness: metal ? (darkMetal ? 0.58 : 0.88) : 0.02,
-    roughness: metal ? (darkMetal ? 0.3 : 0.2) : tag === "floor" ? 0.58 : 0.86,
-    clearcoat: metal ? 0.72 : tag === "floor" ? 0.16 : 0.03,
-    clearcoatRoughness: metal ? 0.24 : 0.72,
-    side: THREE.DoubleSide,
-    flatShading: true,
-  });
-}
-
-function ThreeSceneCanvas({
-  scene,
-  ariaLabel,
-  onPointerDown,
-  onPointerMove,
-  onEndDrag,
-  onDoubleClick,
-  onWheelZoom,
-  className,
-  onUnavailable,
-}: SceneCanvasProps & { onUnavailable: () => void }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    let renderer: any;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        canvas,
-        alpha: true,
-        antialias: true,
-        powerPreference: "high-performance",
-      });
-    } catch {
-      onUnavailable();
-      return;
-    }
-
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.16;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-
-    const world = new THREE.Scene();
-    const environment = makeStudioEnvironment();
-    world.environment = environment;
-    world.environmentIntensity = 1.25;
-
-    const camera = new THREE.PerspectiveCamera(1, VIEW_W / VIEW_H, NEAR, 120);
-    camera.position.set(0, 0, 0);
-    camera.up.set(0, 1, 0);
-    camera.lookAt(0, 0, -1);
-
-    const hemi = new THREE.HemisphereLight("#f4f7f8", "#30353a", 1.7);
-    hemi.position.set(0, 8, 0);
-    world.add(hemi);
-
-    const keyLight = new THREE.DirectionalLight("#fff4d8", 3.3);
-    keyLight.position.set(-4, 7, 5);
-    keyLight.target.position.set(0, 0, -3);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1280, 1280);
-    keyLight.shadow.camera.near = 0.1;
-    keyLight.shadow.camera.far = 45;
-    keyLight.shadow.camera.left = -12;
-    keyLight.shadow.camera.right = 12;
-    keyLight.shadow.camera.top = 12;
-    keyLight.shadow.camera.bottom = -12;
-    keyLight.shadow.bias = -0.00018;
-    keyLight.shadow.normalBias = 0.035;
-    world.add(keyLight, keyLight.target);
-
-    const fillLight = new THREE.DirectionalLight("#c8d8e6", 1.15);
-    fillLight.position.set(5, 1, -8);
-    world.add(fillLight);
-    const rimLight = new THREE.DirectionalLight("#ffe7ab", 0.85);
-    rimLight.position.set(-6, 2, -10);
-    world.add(rimLight);
-
-    const materialBuckets = new Map<string, {
-      tag: string;
-      fill: string;
-      glowing: boolean;
-      positions: number[];
-    }>();
-    const lineBuckets = new Map<string, { tag: string; fill: string; positions: number[] }>();
-    const panelLights: any[] = [];
-
-    const bucket = (tag: string, fill: string, glowing = false) => {
-      const key = `${tag}|${fill}|${glowing ? "emissive" : "surface"}`;
-      let found = materialBuckets.get(key);
-      if (!found) {
-        found = { tag, fill, glowing, positions: [] };
-        materialBuckets.set(key, found);
-      }
-      return found.positions;
-    };
-
-    const appendPolygon = (points: V3[], target: number[], overlayDepth = 0) => {
-      if (points.length < 3) return;
-      // Wall finishes share the wall plane. Pull the decorative layer a few millimetres
-      // toward the camera so the depth buffer cannot alternate pixels between both faces.
-      const pointFor = (point: V3) => overlayDepth > 0
-        ? toThreePoint([point[0], point[1], Math.max(NEAR + 0.001, point[2] - overlayDepth)])
-        : toThreePoint(point);
-      const first = pointFor(points[0]);
-      for (let i = 1; i < points.length - 1; i++) {
-        pushTriangle(target, first, pointFor(points[i]), pointFor(points[i + 1]));
-      }
-    };
-
-    for (const item of scene.items) {
-      if (item.webglFallbackOnly) continue;
-      if (item.kind === "poly") {
-        appendPolygon(item.cam, bucket(item.tag ?? "surface", item.fill));
-      } else if (item.kind === "path") {
-        const target = bucket(item.tag ?? "surface", item.fill, Boolean(item.glow));
-        for (const sub of item.subs) {
-          appendPolygon(sub, target, item.tag === "wallFinish" ? 0.003 : 0);
-          if (item.glow && sub.length >= 3) {
-            const center = sub.reduce((sum, p) => sum.add(toThreePoint(p)), new THREE.Vector3()).multiplyScalar(1 / sub.length);
-            const lamp = new THREE.PointLight("#fff0c4", 1.6, 3.8, 2.2);
-            lamp.position.copy(center);
-            panelLights.push(lamp);
-          }
-        }
-      } else {
-        const key = `${item.tag ?? "line"}|${item.color}`;
-        let target = lineBuckets.get(key);
-        if (!target) {
-          target = { tag: item.tag ?? "line", fill: item.color, positions: [] };
-          lineBuckets.set(key, target);
-        }
-        addTubeSegment(target.positions, item.a, item.b, item.width, scene.K);
-      }
-    }
-
-    const profilePositions: number[] = [];
-    for (const profile of scene.profiles) {
-      appendGrilyatoProfile(profilePositions, scene.camera, scene, profile);
-    }
-
-    const resources: any[] = [];
-    const materials: any[] = [];
-    for (const entry of materialBuckets.values()) {
-      if (entry.positions.length < 9) continue;
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.Float32BufferAttribute(entry.positions, 3));
-      geometry.computeVertexNormals();
-      const material = materialFor(entry.tag, entry.fill, entry.glowing);
-      const mesh = new THREE.Mesh(geometry, material);
-      // Wallpaper/brick/concrete layers are visual decoration, not physical geometry.
-      // Letting them cast shadows onto their own wall creates diagonal shadow acne.
-      mesh.castShadow = entry.tag !== "shadow" && entry.tag !== "light" && entry.tag !== "wallFinish";
-      // Fine Grilyato rails produce unstable shadow-map moiré on tall walls.
-      // The walls already have baked directional shading from buildScene().
-      mesh.receiveShadow = entry.tag === "floor" || entry.tag === "slab" || entry.tag === "plenum";
-      world.add(mesh);
-      resources.push(geometry);
-      materials.push(material);
-    }
-    for (const entry of lineBuckets.values()) {
-      if (entry.positions.length < 9) continue;
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.Float32BufferAttribute(entry.positions, 3));
-      geometry.computeVertexNormals();
-      const material = materialFor(entry.tag, entry.fill, false);
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.castShadow = entry.tag === "hanger" || entry.tag === "barBottom";
-      world.add(mesh);
-      resources.push(geometry);
-      materials.push(material);
-    }
-    if (profilePositions.length >= 9) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.Float32BufferAttribute(profilePositions, 3));
-      geometry.computeVertexNormals();
-      const material = materialFor("barSide", scene.profileColor, false);
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.castShadow = true;
-      mesh.receiveShadow = false;
-      world.add(mesh);
-      resources.push(geometry);
-      materials.push(material);
-    }
-    world.add(...panelLights);
-
-    const render = () => {
-      const width = canvas.clientWidth;
-      const height = canvas.clientHeight;
-      if (!width || !height) return;
-      renderer.setSize(width, height, false);
-      renderer.setScissorTest(false);
-      renderer.setClearColor("#20282b", 1);
-      renderer.clear(true, true, true);
-
-      // Preserve the model's 3:2 drawing field while letterboxing tall or wide screens.
-      const scale = Math.min(width / VIEW_W, height / VIEW_H);
-      const viewWidth = Math.round(VIEW_W * scale);
-      const viewHeight = Math.round(VIEW_H * scale);
-      const left = Math.round((width - viewWidth) / 2);
-      const bottom = Math.round((height - viewHeight) / 2);
-      renderer.setScissorTest(true);
-      renderer.setViewport(left, bottom, viewWidth, viewHeight);
-      renderer.setScissor(left, bottom, viewWidth, viewHeight);
-      camera.aspect = VIEW_W / VIEW_H;
-      camera.fov = (2 * Math.atan(VIEW_H / (2 * scene.K)) * 180) / Math.PI;
-      camera.updateProjectionMatrix();
-      renderer.render(world, camera);
-      renderer.setScissorTest(false);
-    };
-
-    const resizeObserver = new ResizeObserver(render);
-    resizeObserver.observe(canvas);
-    render();
-
-    const onContextLost = (event: Event) => {
-      event.preventDefault();
-      onUnavailable();
-    };
-    canvas.addEventListener("webglcontextlost", onContextLost, false);
-
-    return () => {
-      resizeObserver.disconnect();
-      canvas.removeEventListener("webglcontextlost", onContextLost);
-      for (const geometry of resources) geometry.dispose();
-      for (const material of materials) material.dispose();
-      environment.dispose();
-      renderer.dispose();
-    };
-  }, [scene, onUnavailable]);
-
-  return (
-    <div
-      className={cn("relative block w-full touch-none select-none overflow-hidden", className)}
-      style={{
-        aspectRatio: "3 / 2",
-        backgroundColor: "#20282b",
-        backgroundImage: "radial-gradient(ellipse at 50% 34%, rgba(116,139,145,.28), transparent 62%), linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px)",
-        backgroundSize: "auto, 48px 48px, 48px 48px",
-      }}
-      role="img"
-      aria-label={ariaLabel}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onEndDrag}
-      onPointerCancel={onEndDrag}
-      onDoubleClick={onDoubleClick}
-      onWheel={onWheelZoom ? (e) => { e.preventDefault(); onWheelZoom(e.deltaY); } : undefined}
-    >
-      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" aria-hidden="true" />
-      <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_90px_rgba(6,12,14,.28)]" />
-    </div>
-  );
-}
-
-function SceneCanvas(props: SceneCanvasProps) {
-  const [unavailable, setUnavailable] = useState(false);
-  const onUnavailable = useMemo(() => () => setUnavailable(true), []);
-  return unavailable
-    ? <SvgSceneCanvas {...props} />
-    : <ThreeSceneCanvas {...props} onUnavailable={onUnavailable} />;
 }
 
 /* БЛОК: Карточка «3D-осмотр помещения» (Grilyato3DPreview) */
