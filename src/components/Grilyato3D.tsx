@@ -2676,21 +2676,6 @@ function SceneCanvas({
           <feComponentTransfer in="offset" result="shadow"><feFuncA type="linear" slope="0.22" /></feComponentTransfer>
           <feMerge><feMergeNode in="shadow" /><feMergeNode in="SourceGraphic" /></feMerge>
         </filter>
-        <filter id={`g3d-wall-texture-${uid}`} x="-3%" y="-3%" width="106%" height="106%" colorInterpolationFilters="sRGB">
-          <feTurbulence type="fractalNoise" baseFrequency="0.16" numOctaves="2" seed="11" result="grain" />
-          <feColorMatrix in="grain" type="saturate" values="0" result="monoGrain" />
-          <feComponentTransfer in="monoGrain" result="softGrain">
-            <feFuncR type="linear" slope="0.09" intercept="0.455" />
-            <feFuncG type="linear" slope="0.09" intercept="0.455" />
-            <feFuncB type="linear" slope="0.09" intercept="0.455" />
-            <feFuncA type="identity" />
-          </feComponentTransfer>
-          <feBlend in="SourceGraphic" in2="softGrain" mode="soft-light" result="texturedSurface" />
-          <feGaussianBlur in="SourceAlpha" stdDeviation="2.2" result="blur" />
-          <feOffset in="blur" dx="0" dy="2.5" result="offset" />
-          <feComponentTransfer in="offset" result="shadow"><feFuncA type="linear" slope="0.22" /></feComponentTransfer>
-          <feMerge><feMergeNode in="shadow" /><feMergeNode in="texturedSurface" /></feMerge>
-        </filter>
         <filter id={`g3d-metal-shadow-${uid}`} x="-40%" y="-40%" width="180%" height="180%" colorInterpolationFilters="sRGB">
           <feGaussianBlur in="SourceAlpha" stdDeviation="1.1" result="blur" />
           <feOffset in="blur" dx="0.5" dy="1" result="offset" />
@@ -2731,7 +2716,7 @@ function SceneCanvas({
               stroke={item.stroke ?? item.fill}
               strokeWidth={item.strokeWidth ?? 0.65}
               strokeLinejoin="round"
-              filter={item.tag === "wall" ? `url(#g3d-wall-texture-${uid})` : item.tag === "floor" ? `url(#g3d-surface-shadow-${uid})` : item.tag === "barSide" || item.tag === "angle" ? `url(#g3d-metal-shadow-${uid})` : undefined}
+              filter={item.tag === "wall" || item.tag === "floor" ? `url(#g3d-surface-shadow-${uid})` : item.tag === "barSide" || item.tag === "angle" ? `url(#g3d-metal-shadow-${uid})` : undefined}
             />
           );
         }
