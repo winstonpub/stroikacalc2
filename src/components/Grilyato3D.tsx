@@ -291,6 +291,7 @@ export type ScenePrimitive =
       fill: string;
       stroke?: string;
       strokeWidth?: number;
+      webglFallbackOnly?: boolean;
       tag?: "wall" | "plenum" | "angle" | "floor" | "slab" | "barSide" | "barBottom" | "light" | "shadow";
     }
   | {
@@ -304,6 +305,7 @@ export type ScenePrimitive =
       strokeWidth?: number;
       pattern?: "light";
       glow?: boolean;
+      webglFallbackOnly?: boolean;
       /** Экранный якорь градиента свечения (общий для всех контуров светильника). */
       grad?: { cx: number; cy: number; r: number };
       tag?: "light" | "wallFinish" | "barSide";
@@ -314,6 +316,7 @@ export type ScenePrimitive =
       b: V3;
       color: string;
       width: number;
+      webglFallbackOnly?: boolean;
       tag?: "wallEdge" | "floorSeam" | "hanger" | "lightFrame" | "barBottom";
     };
 
@@ -337,6 +340,7 @@ export interface Scene {
   cx: number;
   cy: number;
   camPos: V3;
+  camera: Cam;
   camHeightM: number;
   plenumM: number;
   viewMode: Grilyato3DViewMode;
@@ -347,6 +351,10 @@ export interface Scene {
   floorHex: string;
   floorType: GrilyatoFloorType;
   lightCount: number;
+  profiles: Bar2D[];
+  profileStationsX: number[];
+  profileStationsZ: number[];
+  profileColor: string;
 }
 
 function getRoomPolygon(input: CalcInput, plan: GrilyatoPlanLayout): RoomPoint[] {
@@ -477,6 +485,7 @@ interface Bar2D {
   /** Нижняя и верхняя отметка рейки по высоте (по умолчанию ceilBotY..ceilTopY, высота 40 мм). */
   yBot?: number;
   yTop?: number;
+  profileKind?: "carrier" | "mom" | "dad";
 }
 
 /** Светильник 600×600 — те же поля, что и на странице «Армстронг» (LuminaireFragments). */
@@ -1556,6 +1565,7 @@ export function buildScene(
     end: number,
     yBot?: number,
     yTop?: number,
+    profileKind?: Bar2D["profileKind"],
   ) => {
     const a0 = Math.min(start, end);
     const a1 = Math.max(start, end);
@@ -1564,7 +1574,7 @@ export function buildScene(
     for (const [c0, c1] of segs) {
       const s0 = Math.max(a0, c0);
       const s1 = Math.min(a1, c1);
-      if (s1 - s0 > 0.005) bars.push({ axis, pos, start: s0, end: s1, yBot, yTop });
+      if (s1 - s0 > 0.005) bars.push({ axis, pos, start: s0, end: s1, yBot, yTop, profileKind });
     }
   };
 
@@ -1607,7 +1617,7 @@ export function buildScene(
         intervals = subtractIntervals(intervals, cuts);
       }
       for (const [z1, z2] of intervals) {
-        if (z2 - z1 > 0.005) bars.push({ axis: "z", pos: x, start: z1, end: z2 });
+        if (z2 - z1 > 0.005) bars.push({ axis: "z", pos: x, start: z1, end: z2, profileKind: "mom" });
       }
     }
     for (const zMm of ribZs) {
@@ -1624,7 +1634,7 @@ export function buildScene(
         intervals = subtractIntervals(intervals, cuts);
       }
       for (const [x1, x2] of intervals) {
-        if (x2 - x1 > 0.005) bars.push({ axis: "x", pos: z, start: x1, end: x2 });
+        if (x2 - x1 > 0.005) bars.push({ axis: "x", pos: z, start: x1, end: x2, profileKind: "dad" });
       }
     }
   } else {
@@ -1682,7 +1692,7 @@ export function buildScene(
           const pos = (horizontal ? s.y1Mm : s.x1Mm) / 1000;
           const a0 = (horizontal ? s.x1Mm : s.y1Mm) / 1000;
           const a1 = (horizontal ? s.x2Mm : s.y2Mm) / 1000;
-          pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su);
+          pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, undefined, undefined, "carrier");
         }
       }
     }
@@ -1717,7 +1727,7 @@ export function buildScene(
         const a0 = (horizontal ? s.y1Mm : s.x1Mm) / 1000;
         const a1 = (horizontal ? s.y2Mm : s.x2Mm) / 1000;
         const dy = -(1 - su) * 0.12;
-        pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, ceilBotY + dy, ceilTopY + dy);
+        pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, ceilBotY + dy, ceilTopY + dy, "carrier");
       }
     }
 
@@ -1736,7 +1746,7 @@ export function buildScene(
         const a0 = (isVert ? s.y1Mm : s.x1Mm) / 1000;
         const a1 = (isVert ? s.y2Mm : s.x2Mm) / 1000;
         const dy = -(1 - su) * 0.12;
-        pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, ceilBotY + dy, ceilTopY + dy);
+        pushClippedBar(axis, pos, a0, a0 + (a1 - a0) * su, ceilBotY + dy, ceilTopY + dy, "carrier");
       }
     }
 
@@ -1830,7 +1840,7 @@ export function buildScene(
               const yt = ceilTopY + dy;
               for (const xMm of xInnerLines) {
                 if (xMm > plan.colBreaksMm[col] && xMm < plan.colBreaksMm[col + 1]) {
-                  pushClippedBar("z", xMm / 1000, z0, z1, yb, yt);
+                  pushClippedBar("z", xMm / 1000, z0, z1, yb, yt, "mom");
                 }
               }
             }
@@ -1852,7 +1862,7 @@ export function buildScene(
               const yt = ceilTopY + dy;
               for (const zMm of zInnerLines) {
                 if (zMm > plan.rowBreaksMm[row] && zMm < plan.rowBreaksMm[row + 1]) {
-                  pushClippedBar("x", zMm / 1000, x0, x1, yb, yt);
+                  pushClippedBar("x", zMm / 1000, x0, x1, yb, yt, "dad");
                 }
               }
             }
@@ -1862,11 +1872,11 @@ export function buildScene(
         // Установленные кассеты объединяются в длинные рейки по каждой линии (для 60 fps)
         for (const [xMm, raw] of settledX.entries()) {
           const x = xMm / 1000;
-          for (const [z0, z1] of mergeIntervals(raw)) pushClippedBar("z", x, z0, z1);
+          for (const [z0, z1] of mergeIntervals(raw)) pushClippedBar("z", x, z0, z1, undefined, undefined, "mom");
         }
         for (const [zMm, raw] of settledZ.entries()) {
           const z = zMm / 1000;
-          for (const [x0, x1] of mergeIntervals(raw)) pushClippedBar("x", z, x0, x1);
+          for (const [x0, x1] of mergeIntervals(raw)) pushClippedBar("x", z, x0, x1, undefined, undefined, "dad");
         }
 
         // Пограничные линии модулей дорисовываются только при полной сборке (не при показе одной «Мамы»/«Папы»)
@@ -1883,7 +1893,7 @@ export function buildScene(
               intervals = subtractIntervals(intervals, cuts);
             }
             for (const [z1, z2] of intervals) {
-              if (z2 - z1 > 0.005) bars.push({ axis: "z", pos: x, start: z1, end: z2 });
+              if (z2 - z1 > 0.005) bars.push({ axis: "z", pos: x, start: z1, end: z2, profileKind: "mom" });
             }
           }
         }
@@ -1900,7 +1910,7 @@ export function buildScene(
               intervals = subtractIntervals(intervals, cuts);
             }
             for (const [x1, x2] of intervals) {
-              if (x2 - x1 > 0.005) bars.push({ axis: "x", pos: z, start: x1, end: x2 });
+              if (x2 - x1 > 0.005) bars.push({ axis: "x", pos: z, start: x1, end: x2, profileKind: "dad" });
             }
           }
         }
@@ -1910,14 +1920,14 @@ export function buildScene(
           for (const xMm of ribXs) {
             if (!keepX(xMm) || (anim!.isFiltered && modSetX.has(xMm))) continue;
             const x = xMm / 1000;
-            pushClippedBar("z", x, 0, W * easeOutCubic(momProg));
+            pushClippedBar("z", x, 0, W * easeOutCubic(momProg), undefined, undefined, "mom");
           }
         }
         if (dadProg > 0) {
           for (const zMm of ribZs) {
             if (!keepZ(zMm) || (anim!.isFiltered && modSetZ.has(zMm))) continue;
             const z = zMm / 1000;
-            pushClippedBar("x", z, 0, L * easeOutCubic(dadProg));
+            pushClippedBar("x", z, 0, L * easeOutCubic(dadProg), undefined, undefined, "dad");
           }
         }
       }
@@ -1935,6 +1945,7 @@ export function buildScene(
     opts?: {
       stroke?: string;
       strokeWidth?: number;
+      webglFallbackOnly?: boolean;
       tag?: Extract<ScenePrimitive, { kind: "poly" }>["tag"];
     },
   ) => {
@@ -1946,6 +1957,7 @@ export function buildScene(
       fill,
       stroke: opts?.stroke ?? fill,
       strokeWidth: opts?.strokeWidth ?? 0.65,
+      webglFallbackOnly: opts?.webglFallbackOnly,
       tag: opts?.tag,
     };
     items.push(item);
@@ -1960,6 +1972,7 @@ export function buildScene(
     opts?: {
       minPx?: number;
       maxPx?: number;
+      webglFallbackOnly?: boolean;
       tag?: Extract<ScenePrimitive, { kind: "line" }>["tag"];
     },
   ) => {
@@ -1973,6 +1986,7 @@ export function buildScene(
       b: seg[1],
       color,
       width,
+      webglFallbackOnly: opts?.webglFallbackOnly,
       tag: opts?.tag,
     };
     items.push(item);
@@ -2338,7 +2352,7 @@ export function buildScene(
       polys.push({ kind: "poly", cam: clipped, fill: sd.fill, strokeWidth: 0, tag: "barSide" });
       if (sideBatch?.fill === sd.fill) sideBatch.subs.push(clipped);
       else {
-        sideBatch = { kind: "path", subs: [clipped], fill: sd.fill, tag: "barSide" };
+        sideBatch = { kind: "path", subs: [clipped], fill: sd.fill, tag: "barSide", webglFallbackOnly: true };
         items.push(sideBatch);
       }
     }
@@ -2346,7 +2360,7 @@ export function buildScene(
     // 7. Нижние грани всех реек и направляющих шириной ровно 10 мм
     bottomDraws.sort((u, v) => (Math.abs(v.yBot - u.yBot) > 0.002 ? v.yBot - u.yBot : v.dist - u.dist));
     for (const bd of bottomDraws) {
-      emitPoly(bd.pts, pal.bottom, { stroke: pal.bottom, strokeWidth: 0.42, tag: "barBottom" });
+      emitPoly(bd.pts, pal.bottom, { stroke: pal.bottom, strokeWidth: 0.42, tag: "barBottom", webglFallbackOnly: true });
     }
     /* На дальнем плане полки реек могут стать тоньше пикселя. Подчёркиваем их осевой линией,
        но у ячейки 75×75 на ближнем плане полки уже достаточно широкие: дополнительная линия
@@ -2367,6 +2381,7 @@ export function buildScene(
         minPx: bd.frame ? 1.55 : 1.1,
         maxPx: 6,
         tag: "barBottom",
+        webglFallbackOnly: true,
       });
     }
 
@@ -2556,6 +2571,7 @@ export function buildScene(
     cx: VIEW_W / 2,
     cy: VIEW_H / 2,
     camPos,
+    camera: cam,
     camHeightM: camY,
     plenumM,
     viewMode,
@@ -2566,6 +2582,10 @@ export function buildScene(
     floorHex,
     floorType,
     lightCount: lightRectsM.length,
+    profiles: bars,
+    profileStationsX: Array.from(keptX, (mm) => mm / 1000),
+    profileStationsZ: Array.from(keptZ, (mm) => mm / 1000),
+    profileColor: pal.bottom,
   };
 }
 
@@ -2803,6 +2823,98 @@ function pushTriangle(target: number[], a: any, b: any, c: any) {
   target.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
 }
 
+/** Adds a closed thin-sheet plate to a camera-space mesh and clips it at the near plane. */
+function appendProfilePlate(
+  target: number[], camera: Cam,
+  x0: number, y0: number, z0: number,
+  x1: number, y1: number, z1: number,
+) {
+  if (x1 - x0 < 1e-6 || y1 - y0 < 1e-6 || z1 - z0 < 1e-6) return;
+  const vertices: V3[] = [
+    [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+    [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+  ];
+  const faces = [
+    [0, 3, 2, 1], [4, 5, 6, 7], [0, 4, 7, 3],
+    [1, 2, 6, 5], [0, 1, 5, 4], [3, 7, 6, 2],
+  ];
+  for (const face of faces) {
+    const clipped = clipPolyNear(face.map((index) => toCam(vertices[index], camera)));
+    if (clipped.length < 3) continue;
+    const first = toThreePoint(clipped[0]);
+    for (let i = 1; i < clipped.length - 1; i++) {
+      pushTriangle(target, first, toThreePoint(clipped[i]), toThreePoint(clipped[i + 1]));
+    }
+  }
+}
+
+/** Splits a rail span around the half-lap slots that receive the perpendicular profile. */
+function profileIntervals(start: number, end: number, stations: number[], slotWidth: number): [number, number][] {
+  const half = slotWidth / 2;
+  let cursor = start;
+  const visible: [number, number][] = [];
+  const cuts = stations
+    .filter((station) => station - half > start + 0.0005 && station + half < end - 0.0005)
+    .sort((a, b) => a - b);
+  for (const station of cuts) {
+    const cutStart = station - half;
+    const cutEnd = station + half;
+    if (cutStart > cursor + 1e-5) visible.push([cursor, cutStart]);
+    cursor = Math.max(cursor, cutEnd);
+  }
+  if (end > cursor + 1e-5) visible.push([cursor, end]);
+  return visible;
+}
+
+/** Thin U channels; the two grid directions receive matching half-height slots. */
+function appendGrilyatoProfile(target: number[], camera: Cam, scene: Scene, bar: Bar2D) {
+  const sheet = 0.00035;
+  const width = scene.barWidthM;
+  const half = width / 2;
+  const yBot = bar.yBot ?? ROOM_HEIGHT_M - scene.barHeightM;
+  const yTop = bar.yTop ?? ROOM_HEIGHT_M;
+  const middle = (yBot + yTop) / 2;
+  if (yTop - yBot < sheet * 4 || bar.end - bar.start < 0.005) return;
+
+  // Mama is open upward; papa is turned over. Their complementary half-slots lock at each crossing.
+  const lowerBase = bar.profileKind !== "dad";
+  const slotsVisible = scene.profiles.length <= 240;
+  const stations = !slotsVisible
+    ? []
+    : bar.profileKind === "mom"
+    ? scene.profileStationsZ
+    : bar.profileKind === "dad"
+      ? scene.profileStationsX
+      : [];
+  // The cut is only as wide as the sheet thickness; a 10 mm notch would be physically wrong.
+  const clearSpans = profileIntervals(bar.start, bar.end, stations, sheet * 1.35);
+  const fullSpan: [number, number][] = [[bar.start, bar.end]];
+  const lowerWebSpans = lowerBase ? fullSpan : clearSpans;
+  const upperWebSpans = lowerBase ? clearSpans : fullSpan;
+  const baseY0 = lowerBase ? yBot : yTop - sheet;
+  const baseY1 = lowerBase ? yBot + sheet : yTop;
+
+  const addSideWebs = (lo: number, hi: number, spans: [number, number][]) => {
+    for (const [a, b] of spans) {
+      if (bar.axis === "z") {
+        appendProfilePlate(target, camera, bar.pos - half, lo, a, bar.pos - half + sheet, hi, b);
+        appendProfilePlate(target, camera, bar.pos + half - sheet, lo, a, bar.pos + half, hi, b);
+      } else {
+        appendProfilePlate(target, camera, a, lo, bar.pos - half, b, hi, bar.pos - half + sheet);
+        appendProfilePlate(target, camera, a, lo, bar.pos + half - sheet, b, hi, bar.pos + half);
+      }
+    }
+  };
+
+  if (bar.axis === "z") {
+    appendProfilePlate(target, camera, bar.pos - half, baseY0, bar.start, bar.pos + half, baseY1, bar.end);
+  } else {
+    appendProfilePlate(target, camera, bar.start, baseY0, bar.pos - half, bar.end, baseY1, bar.pos + half);
+  }
+  addSideWebs(yBot + (lowerBase ? sheet : 0), middle, lowerWebSpans);
+  addSideWebs(middle, yTop - (lowerBase ? 0 : sheet), upperWebSpans);
+}
+
 function addTubeSegment(target: number[], aCam: V3, bCam: V3, pixelWidth: number, focal: number) {
   const a = toThreePoint(aCam);
   const b = toThreePoint(bCam);
@@ -2952,6 +3064,7 @@ function ThreeSceneCanvas({
     };
 
     for (const item of scene.items) {
+      if (item.webglFallbackOnly) continue;
       if (item.kind === "poly") {
         appendPolygon(item.cam, bucket(item.tag ?? "surface", item.fill));
       } else if (item.kind === "path") {
@@ -2974,6 +3087,11 @@ function ThreeSceneCanvas({
         }
         addTubeSegment(target.positions, item.a, item.b, item.width, scene.K);
       }
+    }
+
+    const profilePositions: number[] = [];
+    for (const profile of scene.profiles) {
+      appendGrilyatoProfile(profilePositions, scene.camera, scene, profile);
     }
 
     const resources: any[] = [];
@@ -3003,6 +3121,18 @@ function ThreeSceneCanvas({
       const material = materialFor(entry.tag, entry.fill, false);
       const mesh = new THREE.Mesh(geometry, material);
       mesh.castShadow = entry.tag === "hanger" || entry.tag === "barBottom";
+      world.add(mesh);
+      resources.push(geometry);
+      materials.push(material);
+    }
+    if (profilePositions.length >= 9) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(profilePositions, 3));
+      geometry.computeVertexNormals();
+      const material = materialFor("barSide", scene.profileColor, false);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = false;
       world.add(mesh);
       resources.push(geometry);
       materials.push(material);
