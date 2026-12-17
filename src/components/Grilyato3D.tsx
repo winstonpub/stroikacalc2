@@ -92,8 +92,8 @@ export const GRILYATO_BAR_WIDTH_M = 0.01;
 export const GRILYATO_BAR_HEIGHT_M = 0.04;
 /** Высота пристенного уголка PL19×24 (24 мм). */
 const ANGLE_HEIGHT_M = 0.024;
-/** Внутренний широкоугольный объектив (горизонтальный угол обзора 90° при «1x»). */
-const FOCAL_INSIDE_1X = VIEW_W / 2;
+/** Внутренний объектив с естественной перспективой (горизонтальный угол обзора около 69° при «1x»). */
+const FOCAL_INSIDE_1X = VIEW_W / 1.38;
 /** Наружный архитектурный объектив (~76° при «1x» — естественные пропорции). */
 const FOCAL_OUTSIDE_1X = 570;
 const zoomFocalFactor = (zoom: Grilyato3DZoom): number => (zoom === "0.5x" ? 0.5 : 1);
@@ -104,28 +104,28 @@ const CEILING_PALETTE: Record<
   { bottom: string; sideX: string; sideZ: string; angle: string; slab: string; plenumWall: string }
 > = {
   black: {
-    bottom: "#191c1f",
-    sideX: "#292e33",
-    sideZ: "#21252a",
-    angle: "#191c1f",
-    slab: "#4c5258",
-    plenumWall: "#42484e",
+    bottom: "#24292d",
+    sideX: "#424a50",
+    sideZ: "#343b40",
+    angle: "#24292d",
+    slab: "#737b81",
+    plenumWall: "#545d63",
   },
   white: {
     bottom: "#f3f2ed",
     sideX: "#e2e0da",
     sideZ: "#d3d1ca",
     angle: "#ebeae4",
-    slab: "#30363c",
-    plenumWall: "#282e33",
+    slab: "#555d63",
+    plenumWall: "#42494f",
   },
   metal: {
     bottom: "#cfd4da",
     sideX: "#b5bcc4",
     sideZ: "#a0a8b1",
     angle: "#bcc2c9",
-    slab: "#39414a",
-    plenumWall: "#303740",
+    slab: "#626d77",
+    plenumWall: "#4b5660",
   },
 };
 
@@ -2094,6 +2094,26 @@ export function buildScene(
       }
     }
 
+    // Напольный плинтус добавляет читаемый масштаб и мягко связывает стену с покрытием.
+    const trimTop = 0.095;
+    const trimBottom = 0.012;
+    const trimFill = luminance(fill) < 0.24 ? scaleHex(fill, 1, 25) : scaleHex(fill, 0.82, 8);
+    emitPoly(
+      [
+        [a.x, trimBottom, a.y],
+        [b.x, trimBottom, b.y],
+        [b.x, trimTop, b.y],
+        [a.x, trimTop, a.y],
+      ],
+      trimFill,
+      { stroke: scaleHex(trimFill, 0.82), strokeWidth: 0.45, tag: "wall" },
+    );
+    emitLine([a.x, trimTop, a.y], [b.x, trimTop, b.y], scaleHex(trimFill, 1.15, 8), 0.003, {
+      minPx: 0.5,
+      maxPx: 1.2,
+      tag: "wallEdge",
+    });
+
     // Пристенный угол PL19×24 (в цвет выбранного Грильято; в анимации монтируется по периметру на 1-м этапе)
     let angleA: RoomPoint | null = a;
     let angleB: RoomPoint | null = b;
@@ -2600,6 +2620,18 @@ function SceneCanvas({
   });
   const materialFill = new Map<number, string>();
   materialGradients.forEach((g, i) => { if (g) materialFill.set(i, g.id); });
+  const metalGradients = scene.items.map((item, i) => {
+    if (item.kind !== "path" || item.tag !== "barSide") return null;
+    const dark = luminance(item.fill) < 0.25;
+    return {
+      id: `g3d-metal-${uid}-${i}`,
+      top: dark ? scaleHex(item.fill, 1.48, 16) : scaleHex(item.fill, 1.2, 8),
+      mid: item.fill,
+      bottom: dark ? scaleHex(item.fill, 0.58, -4) : scaleHex(item.fill, 0.72, -3),
+    };
+  });
+  const metalFill = new Map<number, string>();
+  metalGradients.forEach((g, i) => { if (g) metalFill.set(i, g.id); });
 
   return (
     <svg
@@ -2644,6 +2676,21 @@ function SceneCanvas({
           <feComponentTransfer in="offset" result="shadow"><feFuncA type="linear" slope="0.22" /></feComponentTransfer>
           <feMerge><feMergeNode in="shadow" /><feMergeNode in="SourceGraphic" /></feMerge>
         </filter>
+        <filter id={`g3d-wall-texture-${uid}`} x="-3%" y="-3%" width="106%" height="106%" colorInterpolationFilters="sRGB">
+          <feTurbulence type="fractalNoise" baseFrequency="0.16" numOctaves="2" seed="11" result="grain" />
+          <feColorMatrix in="grain" type="saturate" values="0" result="monoGrain" />
+          <feComponentTransfer in="monoGrain" result="softGrain">
+            <feFuncR type="linear" slope="0.09" intercept="0.455" />
+            <feFuncG type="linear" slope="0.09" intercept="0.455" />
+            <feFuncB type="linear" slope="0.09" intercept="0.455" />
+            <feFuncA type="identity" />
+          </feComponentTransfer>
+          <feBlend in="SourceGraphic" in2="softGrain" mode="soft-light" result="texturedSurface" />
+          <feGaussianBlur in="SourceAlpha" stdDeviation="2.2" result="blur" />
+          <feOffset in="blur" dx="0" dy="2.5" result="offset" />
+          <feComponentTransfer in="offset" result="shadow"><feFuncA type="linear" slope="0.22" /></feComponentTransfer>
+          <feMerge><feMergeNode in="shadow" /><feMergeNode in="texturedSurface" /></feMerge>
+        </filter>
         <filter id={`g3d-metal-shadow-${uid}`} x="-40%" y="-40%" width="180%" height="180%" colorInterpolationFilters="sRGB">
           <feGaussianBlur in="SourceAlpha" stdDeviation="1.1" result="blur" />
           <feOffset in="blur" dx="0.5" dy="1" result="offset" />
@@ -2654,6 +2701,15 @@ function SceneCanvas({
           <linearGradient key={g.id} id={g.id} x1="0" y1="0" x2="0.86" y2="1">
             <stop offset="0%" stopColor={g.top} />
             <stop offset="48%" stopColor={g.mid} />
+            <stop offset="100%" stopColor={g.bottom} />
+          </linearGradient>
+        ) : null)}
+        {metalGradients.map((g) => g ? (
+          <linearGradient key={g.id} id={g.id} x1="0" y1="0" x2="0.92" y2="0.38">
+            <stop offset="0%" stopColor={g.bottom} />
+            <stop offset="24%" stopColor={g.mid} />
+            <stop offset="43%" stopColor={g.top} />
+            <stop offset="54%" stopColor={g.mid} />
             <stop offset="100%" stopColor={g.bottom} />
           </linearGradient>
         ) : null)}
@@ -2675,7 +2731,7 @@ function SceneCanvas({
               stroke={item.stroke ?? item.fill}
               strokeWidth={item.strokeWidth ?? 0.65}
               strokeLinejoin="round"
-              filter={item.tag === "wall" || item.tag === "floor" ? `url(#g3d-surface-shadow-${uid})` : item.tag === "barSide" || item.tag === "angle" ? `url(#g3d-metal-shadow-${uid})` : undefined}
+              filter={item.tag === "wall" ? `url(#g3d-wall-texture-${uid})` : item.tag === "floor" ? `url(#g3d-surface-shadow-${uid})` : item.tag === "barSide" || item.tag === "angle" ? `url(#g3d-metal-shadow-${uid})` : undefined}
             />
           );
         }
@@ -2685,13 +2741,13 @@ function SceneCanvas({
             <path
               key={`pa-${i}`}
               d={item.subs.map((sub) => `M ${sub.map(pt).join(" L ")} Z`).join(" ")}
-              fill={gradId ? `url(#${gradId})` : item.fill}
+              fill={gradId ? `url(#${gradId})` : metalFill.has(i) ? `url(#${metalFill.get(i)})` : item.fill}
               fillRule="nonzero"
               fillOpacity={1}
               stroke={item.stroke}
               strokeWidth={item.strokeWidth}
               strokeLinejoin="round"
-              filter={item.glow ? `url(#${lightGlowId})` : undefined}
+              filter={item.glow ? `url(#${lightGlowId})` : item.tag === "barSide" ? `url(#g3d-metal-shadow-${uid})` : undefined}
             />
           );
         }
