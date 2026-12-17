@@ -491,3 +491,71 @@ input.no-spin {
     visibility: visible !important;
   }
 }
+
+/* ============================================================================
+ * ВИЗУАЛЬНОЕ ОБНОВЛЕНИЕ КАЛЬКУЛЯТОРОВ
+ * Сохраняет фирменную палитру и не затрагивает расчётные компоненты.
+ * ============================================================================ */
+section[data-calculator] {
+  background-image: linear-gradient(180deg, #f8f8f6 0%, #ffffff 360px);
+}
+
+section[data-calculator] > div > div.grid > div:first-child {
+  border-color: #deddd8;
+  border-radius: 22px;
+  box-shadow: 0 10px 32px rgba(20, 25, 27, 0.055);
+}
+
+section[data-calculator] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+section[data-calculator] select,
+section[data-calculator] textarea {
+  transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+section[data-calculator] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+section[data-calculator] select:focus,
+section[data-calculator] textarea:focus {
+  background-color: #fff;
+  border-color: #ffcb05;
+  box-shadow: 0 0 0 3px rgba(255, 203, 5, 0.16);
+  outline: none;
+}
+
+section[data-calculator] button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+section[data-calculator] button:focus-visible {
+  outline: 2px solid #ffcb05;
+  outline-offset: 3px;
+}
+
+section[data-calculator] [data-testid$="-calc-results"] > div > div {
+  border-radius: 20px;
+}
+
+section[data-calculator] [data-testid$="-calc-results"] table tbody tr {
+  transition: background-color 140ms ease;
+}
+
+section[data-calculator] [data-testid$="-calc-results"] table tbody tr:hover {
+  background-color: rgba(255, 203, 5, 0.075);
+}
+
+@media (max-width: 1023px) {
+  section[data-calculator] {
+    background-image: linear-gradient(180deg, #f4f4f2 0%, #ffffff 260px);
+  }
+  section[data-calculator] > div > div.grid > div:first-child {
+    border-radius: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  section[data-calculator] input,
+  section[data-calculator] select,
+  section[data-calculator] textarea,
+  section[data-calculator] [data-testid$="-calc-results"] table tbody tr {
+    transition: none !important;
+  }
+}
