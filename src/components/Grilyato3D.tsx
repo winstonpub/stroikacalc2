@@ -2585,6 +2585,21 @@ function SceneCanvas({
   scene.items.forEach((item, i) => {
     if (item.kind === "path" && item.pattern === "light" && item.grad) lightGradFill.set(i, `g3d-lg-${uid}-${i}`);
   });
+  // Материальные градиенты сохраняют выбранный пользователем цвет, добавляя только
+  // мягкий световой перепад по поверхности. Это именно оформление SVG-геометрии,
+  // координаты и расчётные размеры модели не меняются.
+  const materialGradients = scene.items.map((item, i) => {
+    if (item.kind !== "poly") return null;
+    const base = item.fill;
+    const tag = item.tag;
+    if (!["wall", "floor", "plenum", "slab", "angle", "barSide", "barBottom"].includes(tag ?? "")) return null;
+    const top = tag === "floor" ? scaleHex(base, 1.08, 7) : scaleHex(base, 1.12, 8);
+    const mid = base;
+    const bottom = tag === "floor" ? scaleHex(base, 0.88, -3) : scaleHex(base, 0.78, -5);
+    return { id: `g3d-material-${uid}-${i}`, top, mid, bottom };
+  });
+  const materialFill = new Map<number, string>();
+  materialGradients.forEach((g, i) => { if (g) materialFill.set(i, g.id); });
 
   return (
     <svg
@@ -2623,6 +2638,25 @@ function SceneCanvas({
         <filter id={`g3d-stage-shadow-${uid}`} x="-30%" y="-50%" width="160%" height="200%">
           <feGaussianBlur stdDeviation="17" />
         </filter>
+        <filter id={`g3d-surface-shadow-${uid}`} x="-25%" y="-25%" width="150%" height="160%" colorInterpolationFilters="sRGB">
+          <feGaussianBlur in="SourceAlpha" stdDeviation="2.2" result="blur" />
+          <feOffset in="blur" dx="0" dy="2.5" result="offset" />
+          <feComponentTransfer in="offset" result="shadow"><feFuncA type="linear" slope="0.22" /></feComponentTransfer>
+          <feMerge><feMergeNode in="shadow" /><feMergeNode in="SourceGraphic" /></feMerge>
+        </filter>
+        <filter id={`g3d-metal-shadow-${uid}`} x="-40%" y="-40%" width="180%" height="180%" colorInterpolationFilters="sRGB">
+          <feGaussianBlur in="SourceAlpha" stdDeviation="1.1" result="blur" />
+          <feOffset in="blur" dx="0.5" dy="1" result="offset" />
+          <feComponentTransfer in="offset"><feFuncA type="linear" slope="0.28" /></feComponentTransfer>
+          <feMerge><feMergeNode /><feMergeNode in="SourceGraphic" /></feMerge>
+        </filter>
+        {materialGradients.map((g) => g ? (
+          <linearGradient key={g.id} id={g.id} x1="0" y1="0" x2="0.86" y2="1">
+            <stop offset="0%" stopColor={g.top} />
+            <stop offset="48%" stopColor={g.mid} />
+            <stop offset="100%" stopColor={g.bottom} />
+          </linearGradient>
+        ) : null)}
         {/* Светильники 600×600: общий с «Армстронгом» вид (градиенты + ореол) */}
         <LuminaireDefs grads={lightGrads} glowId={lightGlowId} />
       </defs>
@@ -2637,10 +2671,11 @@ function SceneCanvas({
             <polygon
               key={`p-${i}`}
               points={item.cam.map(pt).join(" ")}
-              fill={item.fill}
+              fill={materialFill.has(i) ? `url(#${materialFill.get(i)})` : item.fill}
               stroke={item.stroke ?? item.fill}
               strokeWidth={item.strokeWidth ?? 0.65}
               strokeLinejoin="round"
+              filter={item.tag === "wall" || item.tag === "floor" ? `url(#g3d-surface-shadow-${uid})` : item.tag === "barSide" || item.tag === "angle" ? `url(#g3d-metal-shadow-${uid})` : undefined}
             />
           );
         }
@@ -2661,16 +2696,20 @@ function SceneCanvas({
           );
         }
         return (
-          <line
-            key={`l-${i}`}
-            x1={sx(item.a).toFixed(1)}
-            y1={sy(item.a).toFixed(1)}
-            x2={sx(item.b).toFixed(1)}
-            y2={sy(item.b).toFixed(1)}
-            stroke={item.color}
-            strokeWidth={item.width.toFixed(2)}
-            strokeLinecap="butt"
-          />
+          <g key={`l-${i}`} filter={item.tag === "barBottom" || item.tag === "hanger" ? `url(#g3d-metal-shadow-${uid})` : undefined}>
+            {(item.tag === "barBottom" || item.tag === "lightFrame") && (
+              <line x1={sx(item.a).toFixed(1)} y1={sy(item.a).toFixed(1)} x2={sx(item.b).toFixed(1)} y2={sy(item.b).toFixed(1)} stroke="#ffffff" strokeOpacity="0.22" strokeWidth={(item.width * 0.34).toFixed(2)} strokeLinecap="round" />
+            )}
+            <line
+              x1={sx(item.a).toFixed(1)}
+              y1={sy(item.a).toFixed(1)}
+              x2={sx(item.b).toFixed(1)}
+              y2={sy(item.b).toFixed(1)}
+              stroke={item.color}
+              strokeWidth={item.width.toFixed(2)}
+              strokeLinecap="butt"
+            />
+          </g>
         );
       })}
       <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={`url(#g3d-stage-vignette-${uid})`} pointerEvents="none" />
