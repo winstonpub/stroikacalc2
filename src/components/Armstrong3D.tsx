@@ -1671,15 +1671,23 @@ function SceneCanvas({
       onWheel={onWheelZoom ? (e) => { e.preventDefault(); onWheelZoom(e.deltaY); } : undefined}
     >
       <defs>
-        <linearGradient id="a3d-bg-in" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#f8f8f6" />
-          <stop offset="100%" stopColor="#e8eae9" />
-        </linearGradient>
-        <linearGradient id="a3d-bg-out" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#eef2f4" />
-          <stop offset="52%" stopColor="#f8f8f6" />
-          <stop offset="100%" stopColor="#e5e3dc" />
-        </linearGradient>
+        <radialGradient id={`a3d-bg-in-${uid}`} cx="50%" cy="42%" r="78%">
+          <stop offset="0%" stopColor="#566166" />
+          <stop offset="58%" stopColor="#343e42" />
+          <stop offset="100%" stopColor="#20282b" />
+        </radialGradient>
+        <radialGradient id={`a3d-bg-out-${uid}`} cx="50%" cy="42%" r="78%">
+          <stop offset="0%" stopColor="#626d71" />
+          <stop offset="58%" stopColor="#394448" />
+          <stop offset="100%" stopColor="#20282b" />
+        </radialGradient>
+        <pattern id={`a3d-stage-grid-${uid}`} width="32" height="32" patternUnits="userSpaceOnUse">
+          <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#ffffff" strokeOpacity="0.07" strokeWidth="0.8" />
+        </pattern>
+        <radialGradient id={`a3d-stage-vignette-${uid}`} cx="50%" cy="46%" r="68%">
+          <stop offset="48%" stopColor="#101719" stopOpacity="0" />
+          <stop offset="100%" stopColor="#101719" stopOpacity="0.4" />
+        </radialGradient>
         {/* Светильники 600×600: те же градиенты и ореол свечения, что и на странице «Грильято» */}
         <LuminaireDefs grads={lightGrads} glowId={lightGlowId} />
         {/* Узор перфорации плиты: сетка мелких отверстий в шахматном порядке. Привязан к проекции
@@ -1690,7 +1698,8 @@ function SceneCanvas({
           <circle cx="6.9" cy="6.9" r="1.25" fill="#b9bdb7" />
         </pattern>
       </defs>
-      <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={isOutside ? "url(#a3d-bg-out)" : "url(#a3d-bg-in)"} />
+      <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={isOutside ? `url(#a3d-bg-out-${uid})` : `url(#a3d-bg-in-${uid})`} />
+      <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={`url(#a3d-stage-grid-${uid})`} />
       {scene.items.map((item, i) => {
         if (item.kind === "poly") {
           return (
@@ -1725,6 +1734,7 @@ function SceneCanvas({
           <line key={`l-${i}`} x1={sx(item.a).toFixed(1)} y1={sy(item.a).toFixed(1)} x2={sx(item.b).toFixed(1)} y2={sy(item.b).toFixed(1)} stroke={item.color} strokeWidth={item.width.toFixed(2)} strokeLinecap="butt" />
         );
       })}
+      <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={`url(#a3d-stage-vignette-${uid})`} pointerEvents="none" />
     </svg>
   );
 }

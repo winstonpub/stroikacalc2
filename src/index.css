@@ -644,3 +644,213 @@ input.no-spin {
     transition: none !important;
   }
 }
+
+/* ==========================================================================
+   REDESIGN 04 — инженерная студия расчёта.
+   Фирменная палитра сохранена: жёлтый #ffcb05 + графит #20282b + светлый фон.
+   ========================================================================== */
+.calc-studio-section {
+  background-image:
+    radial-gradient(ellipse at 8% 0%, rgba(255, 203, 5, .075), transparent 30%),
+    linear-gradient(180deg, #f8f8f6 0%, #f1f1ee 100%);
+}
+.calc-studio-section > div:first-child {
+  max-width: 1500px;
+}
+.calc-studio-section [data-testid$="-calc-mode"] {
+  border-radius: 14px !important;
+  padding: 4px !important;
+  background: #e9e9e5 !important;
+  border-color: #deddd8 !important;
+  box-shadow: inset 0 1px 2px rgba(20,25,27,.06) !important;
+}
+.calc-studio-section [data-testid$="-calc-mode"] button {
+  min-height: 42px;
+  border-radius: 10px !important;
+  padding-inline: 18px !important;
+}
+.calc-input-panel {
+  position: relative;
+  overflow: visible;
+  border: 1px solid rgba(32,40,43,.12) !important;
+  background: rgba(255,255,255,.96) !important;
+  box-shadow: 0 16px 44px rgba(20,25,27,.075), 0 2px 6px rgba(20,25,27,.035) !important;
+}
+.calc-input-panel::before {
+  content: "НАСТРОЙКИ ПРОЕКТА";
+  display: block;
+  margin: 0 0 2px;
+  color: rgba(32,40,43,.38);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: .18em;
+}
+.calc-input-panel > div {
+  scroll-margin-top: 110px;
+}
+.calc-input-panel button[aria-pressed="true"] {
+  box-shadow: 0 5px 13px rgba(20,25,27,.16) !important;
+}
+.calc-input-panel button[aria-pressed="false"]:hover {
+  border-color: rgba(32,40,43,.28);
+  background-color: #f8f8f5;
+}
+.calc-input-panel input:not([type="range"]) {
+  min-height: 42px;
+  background: #f4f4f2;
+  border: 1px solid #e8e7e2 !important;
+  border-radius: 11px;
+}
+.calc-input-panel input:not([type="range"]):focus {
+  background: #fff;
+}
+.calc-input-panel .pro-range + div input {
+  background: #20282b !important;
+  color: #fff;
+  border-color: #20282b !important;
+}
+
+/* Выделенная карточка сметы: компактная панель показателей с выразительной суммой. */
+.calc-total-card {
+  min-height: 148px;
+  padding: 24px 28px !important;
+  border-radius: 22px !important;
+  background:
+    radial-gradient(circle at 92% 10%, rgba(255,203,5,.18), transparent 26%),
+    linear-gradient(118deg, #20282b 0%, #273236 58%, #20282b 100%) !important;
+  border: 1px solid rgba(255,255,255,.12) !important;
+  box-shadow: 0 20px 46px rgba(20,25,27,.22), inset 0 1px 0 rgba(255,255,255,.06) !important;
+}
+.calc-total-card > .relative > .shrink-0 > div:last-child {
+  font-size: clamp(36px, 4vw, 52px) !important;
+  letter-spacing: -.055em;
+  text-shadow: 0 0 28px rgba(255,203,5,.2);
+}
+.calc-total-card > .relative > div:last-child {
+  gap: 10px 24px !important;
+}
+.calc-total-card > .relative > div:last-child > div {
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(255,255,255,.09);
+}
+.calc-spec-card {
+  border-radius: 22px !important;
+  border: 1px solid rgba(32,40,43,.12) !important;
+  box-shadow: 0 16px 42px rgba(20,25,27,.065) !important;
+}
+.calc-spec-card > div:first-child {
+  min-height: 62px;
+  padding-inline: 22px !important;
+}
+.calc-spec-card table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.calc-spec-card table thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.calc-spec-card table thead th {
+  padding-top: 14px !important;
+  padding-bottom: 14px !important;
+  background: #eeefec !important;
+  color: rgba(32,40,43,.64) !important;
+  font-size: 10px !important;
+  font-weight: 900 !important;
+}
+.calc-spec-card table tbody td {
+  padding-top: 15px !important;
+  padding-bottom: 15px !important;
+}
+.calc-spec-card table tbody tr:nth-child(even) {
+  background: #fafaf8;
+}
+.calc-spec-card table tbody tr:hover {
+  background: rgba(255,203,5,.12) !important;
+}
+
+/* 3D — тёмная выставочная сцена. Геометрия и алгоритм построения модели не меняются. */
+.calc-visual-card {
+  border-radius: 24px !important;
+  border: 1px solid rgba(32,40,43,.18) !important;
+  background: #20282b !important;
+  box-shadow: 0 24px 58px rgba(20,25,27,.18), 0 4px 12px rgba(20,25,27,.08) !important;
+}
+.calc-visual-card > div:first-child {
+  min-height: 58px;
+  padding: 13px 18px !important;
+  color: #fff;
+  background: linear-gradient(100deg, #20282b, #303b3f) !important;
+  border-bottom-color: rgba(255,255,255,.12) !important;
+}
+.calc-visual-card > div:first-child span {
+  color: #fff !important;
+}
+.calc-visual-card > div:first-child svg {
+  color: #ffcb05 !important;
+}
+.calc-visual-card > div:nth-child(2) {
+  padding: 10px 14px;
+  background: #f5f5f2;
+  border-bottom: 1px solid #e5e4e0;
+}
+.calc-visual-card .ceiling-3d-fit {
+  display: block;
+  width: 100%;
+  max-height: min(58vh, 620px) !important;
+  min-height: 340px;
+  background: #20282b !important;
+  cursor: grab;
+}
+.calc-visual-card .ceiling-3d-fit:active {
+  cursor: grabbing;
+}
+.calc-visual-card button:focus-visible {
+  outline: 3px solid rgba(255,203,5,.72);
+  outline-offset: 2px;
+}
+.calc-visual-card [data-testid="grilyato-3d-fullscreen-bar"] {
+  background: #f4f4f2;
+}
+
+/* Полноэкранный просмотр: больше пространства самой модели и меньше визуального шума. */
+[aria-label="3D-вид помещения на весь экран"] {
+  background:
+    radial-gradient(ellipse at 50% 45%, #465257 0%, #273236 56%, #171e21 100%) !important;
+}
+[aria-label="3D-вид помещения на весь экран"] > div:first-child {
+  min-height: 42px;
+}
+[aria-label="3D-вид помещения на весь экран"] > div:nth-child(2) {
+  border: 1px solid rgba(255,255,255,.16);
+  box-shadow: 0 22px 70px rgba(0,0,0,.32);
+}
+
+@media (min-width: 1024px) {
+  .calc-studio-section [data-testid$="-sticky-preview"] {
+    top: var(--plan-sticky-top, 110px);
+  }
+  .calc-visual-card .ceiling-3d-fit {
+    min-height: 440px;
+  }
+}
+@media (max-width: 767px) {
+  .calc-input-panel::before {
+    margin-bottom: 0;
+  }
+  .calc-total-card {
+    min-height: 0;
+    padding: 20px !important;
+  }
+  .calc-total-card > .relative > .shrink-0 > div:last-child {
+    font-size: 36px !important;
+  }
+  .calc-spec-card > div:first-child {
+    padding-inline: 14px !important;
+  }
+  .calc-visual-card .ceiling-3d-fit {
+    min-height: 280px;
+    max-height: 360px !important;
+  }
+}

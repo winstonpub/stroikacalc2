@@ -2608,19 +2608,28 @@ function SceneCanvas({
     >
       <defs>
         {/* Тонкая инженерная сетка сцены: подчёркивает объём, не вмешиваясь в геометрию модели. */}
-        <pattern id={`g3d-stage-grid-${uid}`} width="24" height="24" patternUnits="userSpaceOnUse">
-          <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#20282b" strokeOpacity="0.055" strokeWidth="0.8" />
+        <pattern id={`g3d-stage-grid-${uid}`} width="32" height="32" patternUnits="userSpaceOnUse">
+          <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#ffffff" strokeOpacity="0.075" strokeWidth="0.8" />
         </pattern>
-        <linearGradient id={`g3d-stage-wash-${uid}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="100%" stopColor="#f0f1ed" />
-        </linearGradient>
+        <radialGradient id={`g3d-stage-wash-${uid}`} cx="50%" cy="42%" r="78%">
+          <stop offset="0%" stopColor="#566166" />
+          <stop offset="54%" stopColor="#343e42" />
+          <stop offset="100%" stopColor="#20282b" />
+        </radialGradient>
+        <radialGradient id={`g3d-stage-vignette-${uid}`} cx="50%" cy="46%" r="68%">
+          <stop offset="48%" stopColor="#101719" stopOpacity="0" />
+          <stop offset="100%" stopColor="#101719" stopOpacity="0.42" />
+        </radialGradient>
+        <filter id={`g3d-stage-shadow-${uid}`} x="-30%" y="-50%" width="160%" height="200%">
+          <feGaussianBlur stdDeviation="17" />
+        </filter>
         {/* Светильники 600×600: общий с «Армстронгом» вид (градиенты + ореол) */}
         <LuminaireDefs grads={lightGrads} glowId={lightGlowId} />
       </defs>
 
       <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={`url(#g3d-stage-wash-${uid})`} />
       <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={`url(#g3d-stage-grid-${uid})`} />
+      <ellipse cx="450" cy="438" rx="255" ry="58" fill="#080d0f" opacity="0.34" filter={`url(#g3d-stage-shadow-${uid})`} />
 
       {scene.items.map((item, i) => {
         if (item.kind === "poly") {
@@ -2664,6 +2673,7 @@ function SceneCanvas({
           />
         );
       })}
+      <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={`url(#g3d-stage-vignette-${uid})`} pointerEvents="none" />
     </svg>
   );
 }
