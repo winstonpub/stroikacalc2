@@ -2938,11 +2938,16 @@ function ThreeSceneCanvas({
       return found.positions;
     };
 
-    const appendPolygon = (points: V3[], target: number[]) => {
+    const appendPolygon = (points: V3[], target: number[], overlayDepth = 0) => {
       if (points.length < 3) return;
-      const first = toThreePoint(points[0]);
+      // Wall finishes share the wall plane. Pull the decorative layer a few millimetres
+      // toward the camera so the depth buffer cannot alternate pixels between both faces.
+      const pointFor = (point: V3) => overlayDepth > 0
+        ? toThreePoint([point[0], point[1], Math.max(NEAR + 0.001, point[2] - overlayDepth)])
+        : toThreePoint(point);
+      const first = pointFor(points[0]);
       for (let i = 1; i < points.length - 1; i++) {
-        pushTriangle(target, first, toThreePoint(points[i]), toThreePoint(points[i + 1]));
+        pushTriangle(target, first, pointFor(points[i]), pointFor(points[i + 1]));
       }
     };
 
@@ -2952,7 +2957,7 @@ function ThreeSceneCanvas({
       } else if (item.kind === "path") {
         const target = bucket(item.tag ?? "surface", item.fill, Boolean(item.glow));
         for (const sub of item.subs) {
-          appendPolygon(sub, target);
+          appendPolygon(sub, target, item.tag === "wallFinish" ? 0.003 : 0);
           if (item.glow && sub.length >= 3) {
             const center = sub.reduce((sum, p) => sum.add(toThreePoint(p)), new THREE.Vector3()).multiplyScalar(1 / sub.length);
             const lamp = new THREE.PointLight("#fff0c4", 1.6, 3.8, 2.2);
@@ -2980,8 +2985,12 @@ function ThreeSceneCanvas({
       geometry.computeVertexNormals();
       const material = materialFor(entry.tag, entry.fill, entry.glowing);
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.castShadow = entry.tag !== "shadow" && entry.tag !== "light";
-      mesh.receiveShadow = entry.tag === "wall" || entry.tag === "floor" || entry.tag === "slab" || entry.tag === "plenum";
+      // Wallpaper/brick/concrete layers are visual decoration, not physical geometry.
+      // Letting them cast shadows onto their own wall creates diagonal shadow acne.
+      mesh.castShadow = entry.tag !== "shadow" && entry.tag !== "light" && entry.tag !== "wallFinish";
+      // Fine Grilyato rails produce unstable shadow-map moiré on tall walls.
+      // The walls already have baked directional shading from buildScene().
+      mesh.receiveShadow = entry.tag === "floor" || entry.tag === "slab" || entry.tag === "plenum";
       world.add(mesh);
       resources.push(geometry);
       materials.push(material);
