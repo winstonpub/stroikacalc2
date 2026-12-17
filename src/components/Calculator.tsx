@@ -643,6 +643,7 @@ export default function Calculator({
         dc("relative py-14 lg:py-20 scroll-mt-[130px]", "relative py-5 lg:py-7 scroll-mt-[130px]"),
         background === "white" ? "bg-white" : "bg-smoke",
         compact && "calc-dense",
+        "calc-studio-section",
       )}
       data-calculator={armstrong ? "armstrong" : "grilyato"}
     >
@@ -721,8 +722,8 @@ export default function Calculator({
             viewport={{ once: true, margin: "-60px" }}
             transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
             className={dc(
-              "rounded-3xl bg-white border border-line p-5 lg:p-6 shadow-[0_2px_20px_rgba(20,25,27,0.05)] space-y-7",
-              "rounded-2xl bg-white border border-line p-3 lg:p-4 shadow-[0_2px_20px_rgba(20,25,27,0.05)] space-y-3.5",
+              "calc-input-panel rounded-3xl bg-white border border-line p-5 lg:p-6 shadow-[0_2px_20px_rgba(20,25,27,0.05)] space-y-7",
+              "calc-input-panel rounded-2xl bg-white border border-line p-3 lg:p-4 shadow-[0_2px_20px_rgba(20,25,27,0.05)] space-y-3.5",
             )}
           >
             <div className={dc("space-y-5", "space-y-2.5")}>
@@ -1310,6 +1311,7 @@ export default function Calculator({
           <div
             className={cn("min-w-0", dc("space-y-5", "space-y-3"), exactMode && "lg:col-span-2")}
             data-testid={armstrong ? "armstrong-calc-results" : "grilyato-calc-results"}
+            data-calc-results="true"
           >
             <motion.div
               initial={{ opacity: 0, y: 30 }}
@@ -1331,7 +1333,7 @@ export default function Calculator({
               )}
 
               {/* БЛОК: Тёмная карточка «Итого материалы» | ЗА ЧТО ОТВЕЧАЕТ: Крупная анимированная сумма в рублях, цена за м², число позиций и выбранная конфигурация | ОТКУДА ДАННЫЕ: totalShown и поля объекта res | КАК ИЗМЕНИТЬ: Поменяйте подписи строк внутри блока */}
-              <div className={dc("rounded-2xl bg-graphite text-white p-5 flex flex-col justify-between shadow-[0_16px_40px_rgba(20,25,27,0.35)] relative overflow-hidden", "rounded-xl bg-graphite text-white p-4 flex flex-col justify-between shadow-[0_16px_40px_rgba(20,25,27,0.35)] relative overflow-hidden")}>
+              <div className={dc("calc-total-card rounded-2xl bg-graphite text-white p-5 flex flex-col justify-between shadow-[0_16px_40px_rgba(20,25,27,0.35)] relative overflow-hidden", "calc-total-card rounded-xl bg-graphite text-white p-4 flex flex-col justify-between shadow-[0_16px_40px_rgba(20,25,27,0.35)] relative overflow-hidden")}>
                 <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full bg-pro/15 blur-2xl" />
                 <div className={cn("relative", (exactMode || !showPlan) && "md:flex md:items-center md:justify-between md:gap-10")}>
                   <div className="shrink-0">
@@ -1407,7 +1409,7 @@ export default function Calculator({
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, margin: "-40px" }}
               transition={{ duration: 0.7, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
-              className="rounded-2xl border border-line bg-white overflow-hidden shadow-[0_2px_20px_rgba(20,25,27,0.04)]"
+              className="calc-spec-card rounded-2xl border border-line bg-white overflow-hidden shadow-[0_2px_20px_rgba(20,25,27,0.04)]"
             >
               <div className={dc("flex flex-wrap items-center justify-between gap-3 px-4 lg:px-5 py-3.5 border-b border-line", "flex flex-wrap items-center justify-between gap-3 px-3 lg:px-4 py-2.5 border-b border-line")}>
                 <div className="flex items-center gap-2.5">

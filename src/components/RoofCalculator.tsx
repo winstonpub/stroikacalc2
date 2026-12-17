@@ -849,7 +849,7 @@ export function RoofLayout({ calc }: { calc: RoofCalc }) {
   const dimY = sceneBottom + 16;
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-white">
+    <div className="calc-visual-card overflow-hidden rounded-2xl border border-line bg-white">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-2.5 lg:px-5">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-[13px] font-extrabold">
@@ -1761,6 +1761,7 @@ export function RoofCalculator({
         dc("scroll-mt-[130px] py-12 lg:py-16", "scroll-mt-[130px] py-5 lg:py-7"),
         background === "white" ? "bg-white" : "bg-smoke",
         compact && "calc-dense",
+        "calc-studio-section",
       )}
       data-calculator="roof"
     >
@@ -1791,7 +1792,7 @@ export function RoofCalculator({
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.7, ease }}
             className={dc(
-              "space-y-6 rounded-3xl border border-line bg-white p-5 shadow-[0_2px_20px_rgba(20,25,27,0.05)] lg:p-6",
+              "calc-input-panel space-y-6 rounded-3xl border border-line bg-white p-5 shadow-[0_2px_20px_rgba(20,25,27,0.05)] lg:p-6",
               "space-y-3.5 rounded-2xl border border-line bg-white p-3 shadow-[0_2px_20px_rgba(20,25,27,0.05)] lg:p-4",
             )}
           >
@@ -2037,7 +2038,7 @@ export function RoofCalculator({
               initial={{ opacity: 0, y: 26 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.7, delay: 0.06, ease }}
-              className="grid gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-4"
+              className="calc-metric-strip grid gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-4"
             >
               {params.map((p) => (
                 <div key={p.k} className={dc("bg-white px-4 py-3", "bg-white px-3 py-2")}>
@@ -2070,7 +2071,7 @@ export function RoofCalculator({
               initial={{ opacity: 0, y: 26 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.7, delay: 0.14, ease }}
-              className="overflow-hidden rounded-2xl border border-line bg-white shadow-[0_2px_20px_rgba(20,25,27,0.04)]"
+              className="calc-spec-card overflow-hidden rounded-2xl border border-line bg-white shadow-[0_2px_20px_rgba(20,25,27,0.04)]"
             >
               <div className={dc("flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3.5 lg:px-5", "flex flex-wrap items-center justify-between gap-3 border-b border-line px-3 py-2.5 lg:px-4")}>
                 <div className={dc("text-[15px] font-extrabold", "text-[13px] font-extrabold")}>Результат расчёта</div>

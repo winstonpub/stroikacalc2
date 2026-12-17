@@ -491,7 +491,7 @@ export default function Header({ route = "/" }: { route?: string }) {
       {settings.ticker.snow && <HeaderSnow />}
 
       {/* БЛОК: Центральная графитовая полоса с логотипом, кнопкой списка разделов и городом | ЗА ЧТО ОТВЕЧАЕТ: Кнопка с логотипом и раскрывающимся списком разделов слева и значок геолокации с городом справа | ОТКУДА ДАННЫЕ: Компонент BrandLogoMenu выше, menuItems из настроек и STORE.city из src/data/grilyato.ts | КАК ИЗМЕНИТЬ: Размер и положение логотипа меняются в админке */}
-      <div className="relative z-20 bg-graphite text-white shadow-[0_4px_18px_rgba(20,25,27,0.16)]">
+      <div className="relative z-20 bg-graphite text-white shadow-[0_8px_30px_rgba(20,25,27,0.25)]">
         <div className="mx-auto max-w-[1400px] px-4 lg:px-8 h-[68px] flex items-center gap-3 lg:gap-5">
           {/* Положение, размер и цвет логотипа задаются в админке: «Настройка страниц» → «Главная страница» → «Логотип сайта» */}
           {logo.align !== "left" && <div className="flex-1" />}

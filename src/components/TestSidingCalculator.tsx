@@ -1617,7 +1617,9 @@ export default function TestSidingCalculator({
         dc("scroll-mt-[130px] py-12 lg:py-16", "scroll-mt-[130px] py-5 lg:py-7"),
         background === "white" ? "bg-white" : "bg-smoke",
         dense && "calc-dense",
+        "calc-studio-section",
       )}
+      data-calculator={variant === "siding" ? "siding" : "test-facade"}
     >
       <div className="mx-auto max-w-[1400px] px-4 lg:px-8">
         {/* БЛОК: Заголовок калькулятора | ЗА ЧТО ОТВЕЧАЕТ: Шапка раздела расчёта | КАК ИЗМЕНИТЬ: Текст заголовка — в <h2> */}
@@ -1646,7 +1648,7 @@ export default function TestSidingCalculator({
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.7, ease }}
             className={dc(
-              "space-y-6 rounded-3xl border border-line bg-white p-5 shadow-[0_2px_20px_rgba(20,25,27,0.05)] lg:p-6",
+              "calc-input-panel space-y-6 rounded-3xl border border-line bg-white p-5 shadow-[0_2px_20px_rgba(20,25,27,0.05)] lg:p-6",
               "space-y-3 rounded-2xl border border-line bg-white p-3 shadow-[0_2px_20px_rgba(20,25,27,0.05)] lg:p-4",
             )}
           >
@@ -2229,7 +2231,7 @@ export default function TestSidingCalculator({
             >
               <div
                 className={cn(
-                  "overflow-hidden rounded-2xl border border-line bg-white",
+                  "calc-visual-card overflow-hidden rounded-2xl border border-line bg-white",
                   features.stickyPlan && "plan-sticky-card thin-scroll",
                 )}
                 data-testid="facade-plan-card"
@@ -2481,7 +2483,7 @@ export default function TestSidingCalculator({
               initial={{ opacity: 0, y: 26 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.7, delay: 0.12, ease }}
-              className={cn("relative overflow-hidden rounded-2xl bg-graphite text-white shadow-[0_16px_40px_rgba(20,25,27,0.35)]", dc("p-5", "p-4"))}
+              className={cn("calc-total-card relative overflow-hidden rounded-2xl bg-graphite text-white shadow-[0_16px_40px_rgba(20,25,27,0.35)]", dc("p-5", "p-4"))}
             >
               <div className="absolute -top-16 -right-16 h-48 w-48 rounded-full bg-pro/15 blur-2xl" />
               <div className="relative md:flex md:items-center md:justify-between md:gap-10">
@@ -2520,7 +2522,7 @@ export default function TestSidingCalculator({
               initial={{ opacity: 0, y: 26 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.7, delay: 0.14, ease }}
-              className="overflow-hidden rounded-2xl border border-line bg-white shadow-[0_2px_20px_rgba(20,25,27,0.04)]"
+              className="calc-spec-card overflow-hidden rounded-2xl border border-line bg-white shadow-[0_2px_20px_rgba(20,25,27,0.04)]"
               data-testid={variant === "siding" ? "siding-facade-specification" : "test-facade-specification"}
             >
               <div className={dc("gap-x-4 gap-y-2 border-b border-line px-4 py-3.5 lg:px-5", "gap-x-3 gap-y-1.5 border-b border-line px-3 py-2.5 lg:px-4") + " flex flex-wrap items-center justify-between"}>

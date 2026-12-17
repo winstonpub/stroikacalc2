@@ -2607,11 +2607,20 @@ function SceneCanvas({
       }
     >
       <defs>
+        {/* Тонкая инженерная сетка сцены: подчёркивает объём, не вмешиваясь в геометрию модели. */}
+        <pattern id={`g3d-stage-grid-${uid}`} width="24" height="24" patternUnits="userSpaceOnUse">
+          <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#20282b" strokeOpacity="0.055" strokeWidth="0.8" />
+        </pattern>
+        <linearGradient id={`g3d-stage-wash-${uid}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#f0f1ed" />
+        </linearGradient>
         {/* Светильники 600×600: общий с «Армстронгом» вид (градиенты + ореол) */}
         <LuminaireDefs grads={lightGrads} glowId={lightGlowId} />
       </defs>
 
-      <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill="#ffffff" />
+      <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={`url(#g3d-stage-wash-${uid})`} />
+      <rect x="0" y="0" width={VIEW_W} height={VIEW_H} fill={`url(#g3d-stage-grid-${uid})`} />
 
       {scene.items.map((item, i) => {
         if (item.kind === "poly") {
@@ -3033,7 +3042,7 @@ export default function Grilyato3DPreview({
   return (
     <>
       <div
-        className="overflow-hidden rounded-2xl border border-line bg-white shadow-[0_2px_20px_rgba(20,25,27,0.04)] animate-scheme-in"
+        className="calc-visual-card overflow-hidden rounded-2xl border border-line bg-white shadow-[0_2px_20px_rgba(20,25,27,0.04)] animate-scheme-in"
         data-testid="grilyato-3d-card"
       >
         {/* Шапка карточки 3D-вида */}

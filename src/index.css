@@ -493,69 +493,154 @@ input.no-spin {
 }
 
 /* ============================================================================
- * ВИЗУАЛЬНОЕ ОБНОВЛЕНИЕ КАЛЬКУЛЯТОРОВ
- * Сохраняет фирменную палитру и не затрагивает расчётные компоненты.
- * ============================================================================ */
-section[data-calculator] {
-  background-image: linear-gradient(180deg, #f8f8f6 0%, #ffffff 360px);
+   CALC STUDIO — обновлённая визуальная система калькуляторов.
+   Палитра проекта не меняется: используются исходные pro / graphite / smoke.
+   ============================================================================ */
+.calc-studio-section {
+  position: relative;
+  isolation: isolate;
+}
+.calc-studio-section > div:first-child {
+  position: relative;
+}
+.calc-studio-section [data-calculator] {
+  scroll-margin-top: 120px;
 }
 
-section[data-calculator] > div > div.grid > div:first-child {
-  border-color: #deddd8;
-  border-radius: 22px;
-  box-shadow: 0 10px 32px rgba(20, 25, 27, 0.055);
+/* Панель параметров: чёткая иерархия, спокойная глубина, заметный активный контур. */
+.calc-input-panel {
+  border-color: #deddd8 !important;
+  border-radius: 22px !important;
+  box-shadow: 0 10px 34px rgba(20, 25, 27, 0.055), 0 1px 2px rgba(20, 25, 27, 0.035) !important;
+  transition: box-shadow .22s ease, border-color .22s ease, transform .22s ease;
 }
-
-section[data-calculator] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
-section[data-calculator] select,
-section[data-calculator] textarea {
-  transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+.calc-input-panel:focus-within {
+  border-color: rgba(255, 203, 5, .72) !important;
+  box-shadow: 0 14px 38px rgba(20, 25, 27, .075), 0 0 0 3px rgba(255, 203, 5, .12) !important;
 }
-
-section[data-calculator] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
-section[data-calculator] select:focus,
-section[data-calculator] textarea:focus {
-  background-color: #fff;
-  border-color: #ffcb05;
-  box-shadow: 0 0 0 3px rgba(255, 203, 5, 0.16);
+.calc-studio-section input:not([type="range"]),
+.calc-studio-section select,
+.calc-studio-section textarea {
+  min-height: 40px;
+  border-radius: 10px;
+  transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+.calc-studio-section input:not([type="range"]):focus,
+.calc-studio-section select:focus,
+.calc-studio-section textarea:focus {
   outline: none;
+  border-color: #ffcb05 !important;
+  box-shadow: 0 0 0 3px rgba(255, 203, 5, .16);
 }
-
-section[data-calculator] button {
+.calc-studio-section button {
   -webkit-tap-highlight-color: transparent;
 }
-
-section[data-calculator] button:focus-visible {
-  outline: 2px solid #ffcb05;
-  outline-offset: 3px;
+.calc-studio-section button:focus-visible {
+  outline: 3px solid rgba(255, 203, 5, .55);
+  outline-offset: 2px;
 }
 
-section[data-calculator] [data-testid$="-calc-results"] > div > div {
-  border-radius: 20px;
+/* Плашка результата: крупная сумма становится главным визуальным якорем сметы. */
+.calc-total-card {
+  border: 1px solid rgba(255, 255, 255, .09);
+  border-radius: 22px !important;
+  box-shadow: 0 18px 42px rgba(20, 25, 27, .22) !important;
+  background-image: linear-gradient(125deg, rgba(255,255,255,.035), transparent 48%, rgba(255,203,5,.045));
+}
+.calc-total-card > div:first-child {
+  opacity: .9;
+}
+.calc-total-card [class*="text-pro"] {
+  text-shadow: 0 2px 18px rgba(255, 203, 5, .12);
 }
 
-section[data-calculator] [data-testid$="-calc-results"] table tbody tr {
-  transition: background-color 140ms ease;
+/* Смета: читаемые строки, закреплённая шапка и аккуратное поведение при наведении. */
+.calc-spec-card,
+.calc-visual-card {
+  border-color: #deddd8 !important;
+  border-radius: 20px !important;
+  box-shadow: 0 10px 30px rgba(20, 25, 27, .045) !important;
+}
+.calc-spec-card table thead th {
+  background: #f4f4f2;
+  color: rgba(32, 40, 43, .62);
+  letter-spacing: .075em;
+  white-space: nowrap;
+}
+.calc-spec-card table tbody tr {
+  transition: background-color .16s ease;
+}
+.calc-spec-card table tbody tr:hover {
+  background: rgba(255, 203, 5, .085) !important;
+}
+.calc-spec-card table tfoot tr {
+  background: #20282b;
+}
+.calc-spec-card button,
+.calc-spec-card a {
+  transition: transform .16s ease, background-color .16s ease, border-color .16s ease;
+}
+.calc-spec-card button:hover,
+.calc-spec-card a:hover {
+  transform: translateY(-1px);
 }
 
-section[data-calculator] [data-testid$="-calc-results"] table tbody tr:hover {
-  background-color: rgba(255, 203, 5, 0.075);
+/* Визуализация — отдельная сцена, а не просто ещё одна белая карточка. */
+.calc-visual-card {
+  position: relative;
+  overflow: hidden;
+  background: #f8f8f6;
+  box-shadow: 0 16px 38px rgba(20, 25, 27, .075), 0 2px 5px rgba(20, 25, 27, .035) !important;
+}
+.calc-visual-card > div:first-child {
+  background: linear-gradient(180deg, #fff, #f8f8f6);
+}
+.calc-visual-card .ceiling-3d-fit {
+  background-color: #f4f4f2;
+  background-image: radial-gradient(rgba(32, 40, 43, .12) .8px, transparent .8px);
+  background-size: 18px 18px;
+}
+.calc-visual-card svg[data-roof-shape] {
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 50% 45%, #fff 0%, #f7f7f4 72%, #f0f0ec 100%);
+}
+.calc-metric-strip {
+  border-radius: 18px !important;
+  box-shadow: 0 6px 20px rgba(20, 25, 27, .035);
+}
+.calc-metric-strip > div {
+  min-height: 76px;
+  padding: 16px 18px;
 }
 
-@media (max-width: 1023px) {
-  section[data-calculator] {
-    background-image: linear-gradient(180deg, #f4f4f2 0%, #ffffff 260px);
+/* Сдержанные микроанимации: без тяжёлого параллакса и лишней нагрузки. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .calc-input-panel:hover {
+    box-shadow: 0 14px 38px rgba(20, 25, 27, .075), 0 1px 3px rgba(20, 25, 27, .035) !important;
   }
-  section[data-calculator] > div > div.grid > div:first-child {
-    border-radius: 18px;
+  .calc-visual-card:hover {
+    box-shadow: 0 20px 46px rgba(20, 25, 27, .09) !important;
   }
 }
-
+@media (max-width: 767px) {
+  .calc-input-panel,
+  .calc-total-card,
+  .calc-spec-card,
+  .calc-visual-card {
+    border-radius: 16px !important;
+  }
+  .calc-total-card {
+    box-shadow: 0 10px 26px rgba(20, 25, 27, .18) !important;
+  }
+  .calc-metric-strip > div {
+    min-height: 66px;
+    padding: 12px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  section[data-calculator] input,
-  section[data-calculator] select,
-  section[data-calculator] textarea,
-  section[data-calculator] [data-testid$="-calc-results"] table tbody tr {
+  .calc-input-panel,
+  .calc-spec-card button,
+  .calc-spec-card a {
     transition: none !important;
   }
 }
