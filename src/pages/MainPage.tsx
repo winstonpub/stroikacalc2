@@ -206,32 +206,31 @@ export default function MainPage() {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, margin: "-60px" }}
                 transition={{ duration: 0.75, delay: index * 0.1, ease }}
-                className="group relative flex min-h-[430px] overflow-hidden rounded-[1.65rem] border border-line bg-graphite text-white shadow-[0_12px_34px_rgba(20,25,27,0.12)] transition-all duration-500 hover:-translate-y-1.5 hover:border-pro/70 hover:shadow-[0_22px_48px_rgba(20,25,27,0.22)]"
+                className="group relative flex min-h-[390px] overflow-hidden rounded-[1.65rem] border border-line bg-graphite text-white shadow-[0_12px_34px_rgba(20,25,27,0.12)] transition-[border-color,box-shadow] duration-300 hover:border-pro/70 hover:shadow-[0_20px_42px_rgba(20,25,27,0.22)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-pro motion-reduce:transition-none"
               >
                 <img
                   src={assetUrl(image)}
-                  alt={`${eyebrow}: ${name}`}
-                  className="absolute inset-0 h-full w-full object-cover opacity-60 transition-transform duration-700 group-hover:scale-105"
+                  alt=""
+                  className="absolute inset-0 h-full w-full object-cover opacity-65 transition-transform duration-500 group-hover:scale-105 motion-reduce:transition-none"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-graphite via-graphite/65 to-graphite/10" />
-                <div className="absolute inset-x-0 top-0 h-1 origin-left scale-x-0 bg-pro transition-transform duration-500 group-hover:scale-x-100" />
-                <div className="relative grid w-full grid-rows-[auto_auto_auto_minmax(6.5rem,1fr)_auto_auto] p-6 lg:p-8">
-                  <div className="mb-5 grid h-12 w-12 place-items-center rounded-2xl bg-pro text-graphite">
-                    <Icon size={22} strokeWidth={2.3} />
+                <div className="absolute inset-0 bg-gradient-to-t from-graphite via-graphite/80 to-graphite/15" />
+                <div className="relative flex w-full flex-col items-start p-6 lg:p-7">
+                  <div className="mb-5 grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-pro text-graphite">
+                    <Icon size={21} strokeWidth={2.3} />
                   </div>
-                  <div className="text-[12px] font-extrabold uppercase tracking-[0.16em] text-pro">{eyebrow}</div>
-                  <h3 className="mt-2 text-[36px] font-black leading-none tracking-[-0.02em]">{name}</h3>
-                  <p className="mt-3 max-w-lg text-[14px] leading-relaxed text-white/70">{description}</p>
-                  <div className="mt-5 flex min-h-[4.5rem] flex-wrap content-start gap-2">
+                  <div className="mt-auto text-[11px] font-extrabold uppercase tracking-[0.14em] text-pro">{eyebrow}</div>
+                  <h3 className="mt-1.5 text-[32px] font-black leading-none tracking-[-0.02em]">{name}</h3>
+                  <p className="mt-3 text-[14px] leading-relaxed text-white/80">{description}</p>
+                  <div className="mt-4 flex flex-wrap gap-1.5">
                     {tags.map((tag) => (
-                      <span key={tag} className="h-fit rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11.5px] font-bold text-white/80">
+                      <span key={tag} className="rounded-full border border-white/15 bg-white/[0.08] px-2.5 py-1 text-[11px] font-semibold text-white/85">
                         {tag}
                       </span>
                     ))}
                   </div>
-                  <span className="mt-2 inline-flex items-center gap-2 self-end text-[14px] font-extrabold text-pro transition-all group-hover:gap-3">
+                  <span className="mt-5 flex w-full items-center justify-between gap-2 rounded-xl bg-pro px-4 py-3 text-[14px] font-extrabold text-graphite transition-colors group-hover:bg-pro-soft">
                     {action}
-                    <ArrowRight size={16} strokeWidth={2.6} />
+                    <ArrowRight size={17} strokeWidth={2.5} className="transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
                   </span>
                 </div>
               </motion.a>

@@ -135,6 +135,8 @@ function isRightAngle(prev: RoomPoint, from: RoomPoint, to: RoomPoint): boolean 
 export function RoomContourMiniPreview({
   contour,
   compact = false,
+  showEditHint = true,
+  showEditAction = true,
   edgeLabels = "length",
   selectedEdge,
   excludedEdges,
@@ -142,6 +144,8 @@ export function RoomContourMiniPreview({
 }: {
   contour: CustomRoomContour;
   compact?: boolean;
+  showEditHint?: boolean;
+  showEditAction?: boolean;
   /** На плане сайдинга вместо длин показываются номера стен в порядке обхода периметра. */
   edgeLabels?: "length" | "number";
   selectedEdge?: number;
@@ -256,9 +260,9 @@ export function RoomContourMiniPreview({
             <circle key={`pt-${i}`} cx={ox + p.x * scale} cy={oy + p.y * scale} r="2.8" fill="#20282b" stroke="#fff" strokeWidth="1" />
           ))}
         </svg>
-        <span className="pointer-events-none absolute right-2 top-2 rounded-md bg-graphite/85 px-2 py-0.5 text-[10px] font-bold text-pro opacity-0 transition-opacity group-hover:opacity-100">
+        {showEditHint && <span className="pointer-events-none absolute right-2 top-2 rounded-md bg-graphite/85 px-2 py-0.5 text-[10px] font-bold text-pro opacity-0 transition-opacity group-hover:opacity-100">
           Изменить
-        </span>
+        </span>}
       </button>
 
       <div className={cn("flex flex-wrap items-center justify-between gap-2 border-t border-line", compact ? "px-2.5 py-1.5" : "px-3 py-2")}>
@@ -267,7 +271,7 @@ export function RoomContourMiniPreview({
             ? `Стены: ${norm.points.length}`
             : <>{norm.points.length} стен · {fmtMeters(norm.bounds.width)} × {fmtMeters(norm.bounds.height)} м</>}
         </div>
-        <div className="flex items-center gap-1.5">
+        {showEditAction && <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={onEdit}
@@ -276,7 +280,7 @@ export function RoomContourMiniPreview({
             <PenTool size={11} strokeWidth={2.5} className="text-pro" />
             {numbered ? "Изменить периметр" : "Размеры и план"}
           </button>
-        </div>
+        </div>}
       </div>
     </div>
   );

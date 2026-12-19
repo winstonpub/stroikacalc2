@@ -38,94 +38,51 @@ export default function SidingWallSwitcher({
   onEdit: () => void;
   compact?: boolean;
 }) {
+  const current = walls[selected];
   return (
-    <section
-      className={cn("border-b border-line bg-smoke/55", compact ? "px-3 py-2" : "px-4 py-2.5 lg:px-5")}
-      aria-label="Стены периметра"
-      data-testid="siding-wall-switcher"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-graphite text-[11px] font-black text-pro">
-            {walls.length}
-          </span>
-          <span className="text-[12px] font-extrabold text-graphite/75">
-            Стены периметра
-          </span>
+    <section aria-label="Стены периметра" data-testid="siding-wall-switcher"
+      className={cn("border-b border-line bg-smoke/40", compact ? "px-3 py-3" : "px-4 py-4 lg:px-5")}>
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-[13px] font-extrabold text-graphite">Стена фасада</span>
+          <span className="rounded-full bg-graphite/10 px-2 py-0.5 text-[11px] font-bold text-graphite/65">{walls.length}</span>
         </div>
-        <button
-          type="button"
-          onClick={onEdit}
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-line bg-white px-2.5 text-[11px] font-extrabold text-graphite/70 transition-colors hover:border-graphite/45 hover:text-graphite"
-        >
-          <PenTool size={11.5} strokeWidth={2.4} className="text-graphite/45" />
-          Изменить периметр
+        <button type="button" onClick={onEdit}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 text-[11px] font-bold text-graphite/70 hover:border-graphite/40 hover:text-graphite">
+          <PenTool size={13}/> Периметр
         </button>
       </div>
-
-      <div className={cn("mt-2 grid gap-1.5", compact ? "grid-cols-2 sm:grid-cols-3 xl:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-4")}>
+      <div role="group" aria-label="Выбрать стену" className="flex flex-wrap gap-1.5">
         {walls.map((wall, index) => {
           const active = selected === index;
-          return (
-            <div
-              key={`wall-${index}`}
-              data-testid={`siding-wall-card-${index}`}
-              className={cn(
-                "overflow-hidden rounded-lg border bg-white transition-colors",
-                active ? "border-graphite shadow-[0_2px_10px_rgba(20,25,27,0.10)] ring-1 ring-pro/70" : "border-line",
-                !wall.included && "bg-smoke/50",
-              )}
-            >
-              <button
-                type="button"
-                aria-pressed={active}
-                data-testid={`siding-wall-${index}`}
-                onClick={() => onSelect(index)}
-                title={`Открыть фасад стены ${index + 1} длиной ${m2(wall.length)} м`}
-                className={cn(
-                  "flex w-full min-w-0 items-center justify-between gap-1.5 px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pro",
-                  active ? "bg-graphite text-white" : wall.included ? "text-graphite hover:bg-smoke" : "text-graphite/50 hover:bg-smoke",
-                )}
-              >
-                <span className="flex min-w-0 items-center gap-1">
-                  <span
-                    className={cn(
-                      "grid h-[18px] w-[18px] shrink-0 place-items-center rounded text-[9.5px] font-black tabular",
-                      active ? "bg-pro text-graphite" : "bg-smoke text-graphite/65",
-                    )}
-                  >
-                    {index + 1}
-                  </span>
-                  <span className="truncate text-[11.5px] font-extrabold">Стена {index + 1}</span>
-                  {wall.gableShape === "gable" && (
-                    <House size={11} strokeWidth={2.4} aria-hidden="true" className={cn("shrink-0", active ? "text-pro" : "text-graphite/45")} />
-                  )}
-                  {wall.gableShape === "broken" && (
-                    <Mountain size={11} strokeWidth={2.4} aria-hidden="true" className={cn("shrink-0", active ? "text-pro" : "text-graphite/45")} />
-                  )}
-                </span>
-                <span className={cn("shrink-0 text-[11.5px] font-black tabular", active ? "text-pro" : "text-graphite/70")}>
-                  {m2(wall.length)} м
-                </span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={wall.included}
-                aria-label={`${wall.included ? "Не учитывать" : "Учитывать"} стену ${index + 1}`}
-                data-testid={`siding-wall-include-${index}`}
-                onClick={() => onToggleIncluded(index)}
-                className={cn(
-                  "flex w-full items-center justify-center gap-1 border-t border-line px-2 py-1 text-[10.5px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pro",
-                  wall.included ? "text-graphite/55 hover:bg-smoke hover:text-graphite" : "bg-smoke text-graphite hover:bg-pro/20",
-                )}
-              >
-                {wall.included ? <EyeOff size={12} strokeWidth={2.3} /> : <Eye size={12} strokeWidth={2.3} />}
-                {wall.included ? "Не учитывать" : "Учитывать стену"}
-              </button>
-            </div>
-          );
+          return <button key={index} type="button" aria-pressed={active} data-testid={`siding-wall-${index}`}
+            title={`Стена ${index + 1} · ${m2(wall.length)} м`} onClick={() => onSelect(index)}
+            className={cn("inline-flex min-h-10 items-center gap-2 rounded-xl border px-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+              active ? "border-graphite bg-graphite text-white shadow-sm" : "border-line bg-white text-graphite hover:border-graphite/40 hover:bg-smoke",
+              !wall.included && !active && "text-graphite/50")}>
+            <span className={cn("grid size-6 shrink-0 place-items-center rounded-lg text-[11px] font-black tabular-nums",
+              active ? "bg-pro text-graphite" : "bg-smoke text-graphite/65")}>{index + 1}</span>
+            <span className="flex items-center gap-1 text-[12px] font-bold">
+              {m2(wall.length)} м
+              {wall.gableShape === "gable" && <House size={12} aria-label="Фронтон"/>}
+              {wall.gableShape === "broken" && <Mountain size={12} aria-label="Ломаный фронтон"/>}
+              {!wall.included && <EyeOff size={12} aria-label="Вне расчёта"/>}
+            </span>
+          </button>;
         })}
       </div>
+      {current && <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5">
+        <span className="text-[12px] font-bold text-graphite">Стена {selected + 1}
+          <span className="ml-1.5 font-semibold text-graphite/55">{m2(current.length)} × {m2(current.height)} м</span>
+        </span>
+        <button type="button" onClick={() => onToggleIncluded(selected)}
+          aria-pressed={current.included} aria-label={`${current.included ? "Не учитывать" : "Учитывать"} стену ${selected + 1}`}
+          data-testid={`siding-wall-include-${selected}`}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] font-bold text-graphite/70 hover:bg-smoke hover:text-graphite">
+          {current.included ? <EyeOff size={14}/> : <Eye size={14}/>}
+          {current.included ? "Исключить из расчёта" : "Включить в расчёт"}
+        </button>
+      </div>}
     </section>
   );
 }

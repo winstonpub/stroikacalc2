@@ -55,7 +55,7 @@ export default function GableFacadeScheme({ calc, input, geometry, seams, svgRef
   const viewBottom = dense ? 434 : 470;
 
   return (
-    <svg ref={svgRef} viewBox={`0 ${viewTop} 680 ${viewBottom - viewTop}`} className="mx-auto block h-auto w-full"
+    <svg ref={svgRef} viewBox={`0 ${viewTop} 680 ${viewBottom - viewTop}`} className="siding-facade-drawing mx-auto block h-auto w-full"
       xmlns="http://www.w3.org/2000/svg" role="img"
       data-seams={seams.join(",")}
       data-facade-mode={geometry.mode} data-gable-shape={geometry.shape}
@@ -74,7 +74,7 @@ export default function GableFacadeScheme({ calc, input, geometry, seams, svgRef
         {calc.pieces.map((piece) => {
           const reused = (calc.panelPlan[piece.panel - 1]?.items.length ?? 0) > 1;
           return (
-            <g key={`${piece.panel}-${piece.pieceIndex}`} data-siding-piece={piece.label} data-row={piece.row}>
+            <g key={`${piece.panel}-${piece.pieceIndex}`} data-siding-piece={piece.label} data-panel-number={piece.panel} data-row={piece.row}>
               <title>{`Панель ${piece.label}: ${piece.lenMm} мм, ряд ${piece.row + 1}`}</title>
               {getVisibleSidingRects(piece, calc.H, calc.openings).map((rect, index) => {
                 const midY = (rect.y0 + rect.y1) / 2000;

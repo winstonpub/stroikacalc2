@@ -22,7 +22,9 @@ export const LUMINAIRE_SIDE_STROKE = "#b8c0c8";
 /** Толщина корпуса светильника в метрах (боковые грани при подъёме в анимации). */
 export const LUMINAIRE_THICKNESS_M = 0.005;
 /** Отступ светящегося рассеивателя от края ячейки 600×600 в метрах. */
-export const LUMINAIRE_INSET_M = 0.042;
+export const LUMINAIRE_INSET_M = 0.005;
+export const LUMINAIRE_BACK = "#444a4f";
+export const LUMINAIRE_DIFFUSER = "#fffbe0";
 
 /** Стопы радиального градиента рассеивателя: [offset, цвет] — все непрозрачные (opacity 1). */
 export const LUMINAIRE_GRADIENT_STOPS: readonly (readonly [string, string])[] = [

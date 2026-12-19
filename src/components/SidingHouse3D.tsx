@@ -9,6 +9,8 @@
  * КАК ИЗМЕНИТЬ: Стартовые размеры и пределы — в src/data/house3D.ts; пропорции двери/окон — в блоке «Проёмы» ниже.
  * ========================================================================= */
 
+import { useId } from "react";
+import SidingCladdingSurface from "./SidingCladdingSurface";
 import { SIDING_ELEMENTS, type SidingColor } from "../data/siding";
 import { DEFAULT_HOUSE_3D, HOUSE_3D, ROOF_COLORS, type HouseDimensions } from "../data/house3D";
 
@@ -31,6 +33,7 @@ const pts = (list: Pt[]) => list.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)
 
 /* БЛОК: Компонент изометрического дома (SidingHouse3D) */
 export default function SidingHouse3D({ color, dims = DEFAULT_HOUSE_3D }: { color: SidingColor; dims?: HouseDimensions }) {
+  const id = "siding-house-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const { length: L, width: W, height: H, roofHeight: R } = dims;
   const top = H + R;
   const s = color.scheme;
@@ -49,9 +52,17 @@ export default function SidingHouse3D({ color, dims = DEFAULT_HOUSE_3D }: { colo
   const minY = Math.min(...bounds.map((p) => p[1])) - 30;
   const maxY = Math.max(...bounds.map((p) => p[1])) + 40;
 
-  /* Ряды панелей на стенах и фронтоне */
-  const rows: number[] = [];
-  for (let z = row; z < (dims.roofType === "gable" ? top : H) - 0.01; z += row) rows.push(z);
+  const frontOrigin = project(0, W, 0);
+  const frontAlong = project(1, W, 0);
+  const frontUp = project(0, W, 1);
+  const sideOrigin = project(L, 0, 0);
+  const sideAlong = project(L, 1, 0);
+  const sideUp = project(L, 0, 1);
+  const sideOutline = dims.roofType === "gable"
+    ? [project(L, W, 0), project(L, 0, 0), project(L, 0, H), project(L, W / 2, top), project(L, W, H)]
+    : dims.roofType === "shed"
+      ? [project(L, W, 0), project(L, 0, 0), project(L, 0, top), project(L, W, H)]
+      : [project(L, W, 0), project(L, 0, 0), project(L, 0, H), project(L, W, H)];
 
   /* Проёмы на передней стене (y = W) и боковой стене (x = L): proportions сохраняются при любых размерах дома */
   const winZ0 = H * 0.3;
@@ -100,6 +111,10 @@ export default function SidingHouse3D({ color, dims = DEFAULT_HOUSE_3D }: { colo
         />
       )}
 
+      <defs>
+        <clipPath id={id + "-front"}><polygon points={pts([project(0, W, 0), project(L, W, 0), project(L, W, H), project(0, W, H)])}/></clipPath>
+        <clipPath id={id + "-side"}><polygon points={pts(sideOutline)}/></clipPath>
+      </defs>
       {/* Передняя стена (длина) */}
       <polygon
         points={pts([project(0, W, 0), project(L, W, 0), project(L, W, H), project(0, W, H)])}
@@ -108,11 +123,12 @@ export default function SidingHouse3D({ color, dims = DEFAULT_HOUSE_3D }: { colo
         strokeWidth="1.4"
         strokeLinejoin="round"
       />
-      {rows.filter((z) => z < H).map((z) => {
-        const a = project(0, W, z);
-        const b = project(L, W, z);
-        return <line key={`f-${z}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={s.panelLine} strokeWidth="0.8" />;
-      })}
+      <g clipPath={`url(#${id}-front)`}>
+        <SidingCladdingSurface origin={frontOrigin}
+          along={[frontAlong[0] - frontOrigin[0], frontAlong[1] - frontOrigin[1]]}
+          up={[frontUp[0] - frontOrigin[0], frontUp[1] - frontOrigin[1]]}
+          width={L} height={H} pitch={row} color={s.panel}/>
+      </g>
 
       {/* Боковая стена: фронтон только у двухскатной, трапеция у односкатной. */}
       <polygon
@@ -126,21 +142,13 @@ export default function SidingHouse3D({ color, dims = DEFAULT_HOUSE_3D }: { colo
         strokeWidth="1.4"
         strokeLinejoin="round"
       />
-      <polygon
-        points={pts(dims.roofType === "gable"
-          ? [project(L, W, 0), project(L, 0, 0), project(L, W / 2, top), project(L, W, H)]
-          : dims.roofType === "shed"
-            ? [project(L, W, 0), project(L, 0, 0), project(L, 0, top), project(L, W, H)]
-            : [project(L, W, 0), project(L, 0, 0), project(L, 0, H), project(L, W, H)])}
-        fill="#20282b"
-        fillOpacity="0.1"
-      />
-      {rows.map((z) => {
-        const inset = z <= H || R <= 0 ? 0 : ((z - H) / R) * (W / 2);
-        const a = project(L, inset, z);
-        const b = project(L, W - inset, z);
-        return <line key={`s-${z}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={s.panelLine} strokeWidth="0.8" />;
-      })}
+      <g clipPath={`url(#${id}-side)`}>
+        <SidingCladdingSurface origin={sideOrigin}
+          along={[sideAlong[0] - sideOrigin[0], sideAlong[1] - sideOrigin[1]]}
+          up={[sideUp[0] - sideOrigin[0], sideUp[1] - sideOrigin[1]]}
+          width={W} height={top} pitch={row} color={s.panel}/>
+        <polygon points={pts(sideOutline)} fill="#20282b" fillOpacity=".08" pointerEvents="none"/>
+      </g>
 
       {/* Угловые планки */}
       {[[project(L, W, 0), project(L, W, H)], [project(0, W, 0), project(0, W, H)], [project(L, 0, 0), project(L, 0, H)]].map(([a, b], i) => (

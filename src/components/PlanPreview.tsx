@@ -20,13 +20,10 @@ import {
   AlignCenterHorizontal,
   ArrowLeftRight,
   ArrowUpDown,
-  CornerDownLeft,
-  CornerDownRight,
-  CornerUpLeft,
-  CornerUpRight,
+  Download,
   LayoutGrid,
   Lightbulb,
-  Maximize2,
+  Printer,
   Scissors,
   Trash2,
   X,
@@ -45,6 +42,7 @@ import {
 } from "../data/grilyato";
 import { fmtMeters, outwardEdgeNormal, pointInPolygon } from "../data/roomPolygon";
 import { cn } from "../utils/cn";
+import { downloadAnnotatedPlan, printAnnotatedPlan, type PlanLegendItem } from "../utils/downloadAnnotatedPlan";
 
 /* БЛОК: Цветовая палитра плана потолка и условных линий направляющих */
 const PLAN_STYLE: Record<
@@ -155,6 +153,8 @@ export function PlanOptionsBar({
   compact = false,
   lightControl,
   railLabel = "Несущая 2,4 м",
+  showOffsetControls = false,
+  snapMm = 50,
 }: {
   options: GrilyatoPlanOptions;
   onChange: (next: GrilyatoPlanOptions) => void;
@@ -162,6 +162,8 @@ export function PlanOptionsBar({
   lightControl?: PlanLightControl;
   /** Подпись ряда «направление несущей»: у Грильято 2,4 м, у Армстронга 3,7 м. */
   railLabel?: string;
+  showOffsetControls?: boolean;
+  snapMm?: number;
 }) {
   const setOpt = <K extends keyof GrilyatoPlanOptions>(k: K, v: GrilyatoPlanOptions[K]) => {
     onChange({ ...options, [k]: v });
@@ -174,38 +176,88 @@ export function PlanOptionsBar({
         compact ? "px-3 py-2" : "px-4 py-2.5 lg:px-5",
       )}
     >
-      {/* Раскладка: От центра / От углов */}
+      {/* Базовая раскладка: симметрично или от выбранного угла */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[11px] font-bold uppercase tracking-wider text-graphite/50">Раскладка</span>
-        <div className="inline-flex flex-wrap rounded-lg border border-line bg-white p-0.5" role="group" aria-label="Раскладка модулей">
-          {(
-            [
-              { id: "center", label: "От центра", Icon: AlignCenterHorizontal },
-              { id: "topLeft", label: "От левого верхнего", Icon: CornerUpLeft },
-              { id: "bottomLeft", label: "От левого нижнего", Icon: CornerDownLeft },
-              { id: "topRight", label: "От правого верхнего", Icon: CornerUpRight },
-              { id: "bottomRight", label: "От правого нижнего", Icon: CornerDownRight },
-            ] as const
-          ).map(({ id, label, Icon }) => {
-            const active = options.alignment === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setOpt("alignment", id)}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11.5px] font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
-                  active ? "bg-graphite text-white shadow-sm" : "text-graphite/65 hover:bg-smoke hover:text-graphite",
-                )}
-              >
-                <Icon size={12} strokeWidth={2.4} className={active ? "text-pro" : "text-graphite/45"} />
-                {label}
-              </button>
-            );
-          })}
+        <div className="inline-flex rounded-xl border border-line bg-white p-1" role="group" aria-label="Базовая раскладка модулей">
+          <button
+            type="button"
+            aria-pressed={options.alignment === "center"}
+            onClick={() => onChange({ ...options, alignment: "center", offsetXmm: 0, offsetYmm: 0 })}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+              options.alignment === "center" ? "bg-graphite text-white shadow-sm" : "text-graphite/65 hover:bg-smoke hover:text-graphite",
+            )}
+          >
+            <AlignCenterHorizontal size={13} strokeWidth={2.4} className={options.alignment === "center" ? "text-pro" : "text-graphite/45"} />
+            От центра
+          </button>
+          <button
+            type="button"
+            aria-pressed={options.alignment !== "center"}
+            onClick={() => options.alignment === "center" && setOpt("alignment", "topLeft")}
+            className={cn(
+              "rounded-lg px-3 py-1.5 text-[11.5px] font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
+              options.alignment !== "center" ? "bg-graphite text-white shadow-sm" : "text-graphite/65 hover:bg-smoke hover:text-graphite",
+            )}
+          >
+            От угла
+          </button>
         </div>
+        {options.alignment !== "center" && (
+          <select
+            aria-label="Выбрать угол начала раскладки"
+            value={options.alignment}
+            onChange={(event) => setOpt("alignment", event.currentTarget.value as GrilyatoPlanOptions["alignment"])}
+            className="h-9 rounded-lg border border-line bg-white px-2.5 text-[11.5px] font-bold text-graphite/75 outline-none transition-colors hover:border-graphite/40 focus:border-graphite/50 focus:ring-2 focus:ring-pro/50"
+          >
+            <option value="topLeft">Левый верхний угол</option>
+            <option value="bottomLeft">Левый нижний угол</option>
+            <option value="topRight">Правый верхний угол</option>
+            <option value="bottomRight">Правый нижний угол</option>
+          </select>
+        )}
       </div>
+
+      {showOffsetControls && (
+        <div className={cn("rounded-xl border border-line/80 bg-white/80", compact ? "px-2.5 py-2" : "px-3 py-2.5")}>
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-graphite/55">Сдвиг сетки</span>
+            {(options.offsetXmm !== 0 || options.offsetYmm !== 0) && (
+              <button
+                type="button"
+                onClick={() => onChange({ ...options, offsetXmm: 0, offsetYmm: 0 })}
+                className="rounded-md px-2 py-1 text-[11px] font-bold text-graphite/65 transition-colors hover:bg-smoke hover:text-graphite focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro"
+                title="Обнулить смещение сетки"
+              >
+                Сбросить сдвиг
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
+            {([
+              ["X", "По длине комнаты", options.offsetXmm, "offsetXmm"],
+              ["Y", "По ширине комнаты", options.offsetYmm, "offsetYmm"],
+            ] as const).map(([axis, label, value, key]) => (
+              <label key={axis} className="grid grid-cols-[auto_1fr_auto] items-center gap-2 text-[11px] font-semibold text-graphite/60">
+                <span className="min-w-[82px]">{label}</span>
+                <input
+                  type="range"
+                  min={-300}
+                  max={300}
+                  step={Math.max(1, snapMm)}
+                  value={value}
+                  aria-label={`Сдвиг сетки ${label.toLowerCase()}`}
+                  onChange={(event) => setOpt(key, Number(event.currentTarget.value))}
+                  className="h-1.5 w-full cursor-pointer accent-[#ffcb05]"
+                />
+                <span className="w-12 text-right tabular text-graphite">{value > 0 ? "+" : ""}{value} мм</span>
+              </label>
+            ))}
+          </div>
+          <div className="mt-1 text-[10px] font-medium text-graphite/40">Шаг привязки {snapMm} мм · сдвиг пересчитывает подрезки и смету</div>
+        </div>
+      )}
 
       {/* Направление несущей 2,4 м */}
       <div className="flex flex-wrap items-center gap-2">
@@ -380,6 +432,7 @@ function PlanSvg({
   onToggleLight,
   hovered,
   onHover,
+  onSvgRef,
   className,
 }: {
   plan: GrilyatoPlanLayout;
@@ -392,6 +445,7 @@ function PlanSvg({
   onToggleLight?: (key: string) => void;
   hovered?: HoveredModule | null;
   onHover?: (mod: HoveredModule | null) => void;
+  onSvgRef?: (node: SVGSVGElement | null) => void;
   className?: string;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -588,7 +642,10 @@ function PlanSvg({
 
   return (
     <svg
-      ref={svgRef}
+      ref={(node) => {
+        svgRef.current = node;
+        onSvgRef?.(node);
+      }}
       viewBox={`0 0 ${VW} ${VH}`}
       className={cn("w-full h-auto block select-none", className)}
       role="img"
@@ -1097,6 +1154,7 @@ export default function PlanPreview({
   const [hovered, setHovered] = useState<HoveredModule | null>(null);
   const [zoomed, setZoomed] = useState(false);
   const [lightMode, setLightMode] = useState(false);
+  const downloadSvgRef = useRef<SVGSVGElement | null>(null);
 
   const lightKeySet = useMemo(() => new Set(plan.lights.map((l) => l.key)), [plan.lights]);
   const momFactor = useMemo(
@@ -1107,7 +1165,7 @@ export default function PlanPreview({
   // Сбрасываем наведённую кассету при изменении размеров или опций
   useEffect(() => {
     setHovered(null);
-  }, [plan.lengthMm, plan.widthMm, plan.cellMm, activeOptions.alignment, activeOptions.railDirection]);
+  }, [plan.lengthMm, plan.widthMm, plan.cellMm, activeOptions.alignment, activeOptions.railDirection, activeOptions.offsetXmm, activeOptions.offsetYmm]);
 
   useEffect(() => {
     if (plan.renderSimplified && lightMode) setLightMode(false);
@@ -1132,6 +1190,27 @@ export default function PlanPreview({
   const sparePct = Math.min(50, Math.max(0, input.sparePct));
   const totalBlocksLabel = blocks ?? c.totalModules;
   const canEditLights = Boolean(onToggleLight) && !plan.renderSimplified;
+  const planLegend = (): PlanLegendItem[] => {
+    const railStep = fmt1(plan.railStepM).replace(".", ",");
+    return [
+      { label: `несущая 2,4 м · шаг ${railStep} м`, color: MAIN_COLOR },
+      ...(plan.is100 ? [{ label: "несущая 1,2 м", color: G12_COLOR }] : []),
+      { label: "несущая 0,6 м", color: G06_COLOR },
+      { label: "соединитель", color: SPLICE_COLOR, shape: "diamond" },
+      { label: "евро подвес · шаг ≤ 1,2 м", color: "#20282b", shape: "circle" },
+      { label: "пристенный угол PL19×24", color: "#6b7280", shape: "square" },
+      { label: "подрезка", color: "#d8a400", shape: "cut" },
+      ...(plan.lights.length ? [{ label: "светильник 600×600", color: "#fffdf0", shape: "square" as const }] : []),
+    ];
+  };
+  const planTitle = `План монтажа · Грильято · ${fmt1(plan.lengthMm / 1000)} × ${fmt1(plan.widthMm / 1000)} м`;
+  const downloadPlan = () => {
+    const length = plan.lengthMm / 1000;
+    const width = plan.widthMm / 1000;
+    const slug = `${fmt1(length)}x${fmt1(width)}`.replaceAll(",", "-");
+    downloadAnnotatedPlan(downloadSvgRef.current, `plan-grilyato-${slug}m.jpg`, planTitle, planLegend());
+  };
+  const printPlan = () => printAnnotatedPlan(downloadSvgRef.current, planLegend());
 
   const hoverBarText = (() => {
     if (plan.renderSimplified) {
@@ -1177,6 +1256,8 @@ export default function PlanPreview({
       onChange={onChangeOptions}
       compact={compact}
       lightControl={lightControl}
+      showOffsetControls
+      snapMm={plan.cellMm}
     />
   ) : null;
 
@@ -1203,13 +1284,23 @@ export default function PlanPreview({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setZoomed(true)}
-              title="Открыть план монтажа на весь экран"
-              aria-label="Открыть план монтажа на весь экран"
+              onClick={downloadPlan}
+              title="Скачать план в формате JPEG с размерами и условными обозначениями"
+              aria-label="Скачать план в формате JPEG"
               className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-white px-2 text-[11.5px] font-bold text-graphite/70 transition-colors hover:border-graphite/45 hover:bg-smoke hover:text-graphite"
             >
-              <Maximize2 size={12} strokeWidth={2.4} />
-              <span className="hidden sm:inline">На весь экран</span>
+              <Download size={12} strokeWidth={2.4} />
+              <span>Скачать JPEG</span>
+            </button>
+            <button
+              type="button"
+              onClick={printPlan}
+              title="Печатать план на листе A4 в альбомной ориентации"
+              aria-label="Печатать план на A4, альбомная ориентация"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-white px-2 text-[11.5px] font-bold text-graphite/70 transition-colors hover:border-graphite/45 hover:bg-smoke hover:text-graphite"
+            >
+              <Printer size={12} strokeWidth={2.4} />
+              <span>Печатать план</span>
             </button>
           </div>
         </div>
@@ -1235,6 +1326,7 @@ export default function PlanPreview({
                 onToggleLight={onToggleLight}
                 hovered={hovered}
                 onHover={setHovered}
+                onSvgRef={(node) => { downloadSvgRef.current = node; }}
                 className={compact ? "max-h-[328px] w-full" : "max-h-[420px] w-full"}
               />
             </div>
@@ -1257,6 +1349,7 @@ export default function PlanPreview({
                 interactive
                 hovered={hovered}
                 onHover={setHovered}
+                onSvgRef={(node) => { downloadSvgRef.current = node; }}
                 className={compact ? "max-h-[328px] w-full" : "max-h-[420px] w-full"}
               />
             </div>

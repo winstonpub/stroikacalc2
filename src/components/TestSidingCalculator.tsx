@@ -1,3 +1,4 @@
+import MaterialCards from "./MaterialCards";
 /* ============================================================================
  * ФАЙЛ: src/components/TestSidingCalculator.tsx — Калькулятор ПВХ сайдинга для страниц «Сайдинг» и «Тест».
  * ЗА ЧТО ОТВЕЧАЕТ: Общий компонент расчёта фасада, планов, раскроя, печати и спецификации.
@@ -14,7 +15,7 @@
  *   — Подписи кнопок, заголовки блоков, цвета линий на плане фасада и колонки таблицы меняются в блоках ниже.
  * ========================================================================= */
 
-import { createElement, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject, type SetStateAction } from "react";
+import { createElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { motion } from "framer-motion";
@@ -23,6 +24,9 @@ import {
   Box,
   ChevronDown,
   DoorOpen,
+  Copy,
+  Undo2,
+  Redo2,
   LayoutGrid,
   MoveHorizontal,
   MoveVertical,
@@ -447,7 +451,7 @@ function FacadeScheme({
     <svg
       ref={svgRef}
       viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-      className="mx-auto block h-auto w-full"
+      className="siding-facade-drawing mx-auto block h-auto w-full"
       role="img"
       aria-label={`Фасад ${m2(Lm)} на ${m2(Hm)} метров, рядов панелей ${calc.rows}, проёмов ${calc.openings.length}, цвет сайдинга ${color.name}`}
       xmlns="http://www.w3.org/2000/svg"
@@ -490,6 +494,7 @@ function FacadeScheme({
           <g
             key={`${p.panel}-${p.row}-${p.x0}`}
             data-siding-piece={p.label}
+            data-panel-number={p.panel}
             data-row={p.row}
           >
             <title>{`Панель ${p.label}: заготовка ${p.lenMm} мм, ряд ${p.row + 1}${p.near ? `, ${p.near}` : ""}`}</title>
@@ -798,6 +803,109 @@ const CALCULATOR_STORAGE: Record<
   },
 };
 
+/** Keep pointer movement local until the user finishes positioning an opening. */
+function OpeningPositionRange({value,min,max,step,label,valueText,onCommit}: {
+  value:number;min:number;max:number;step:number;label:string;
+  valueText:(value:number)=>string;onCommit:(value:number)=>void;
+}) {
+  const [draft,setDraft]=useState(value);
+  const latest=useRef(value);
+  const committed=useRef(value);
+  useEffect(()=>{
+    latest.current=value;committed.current=value;setDraft(value);
+  },[value]);
+  const commit=()=>{
+    if(latest.current===committed.current)return;
+    committed.current=latest.current;onCommit(latest.current);
+  };
+  const shown=Math.max(min,Math.min(draft,max));
+  return <><input type="range" aria-label={label} aria-valuetext={valueText(shown)}
+    title="План и смета обновятся после отпускания ползунка"
+    min={min} max={max} step={step} value={shown}
+    onChange={event=>{latest.current=Number(event.target.value);setDraft(latest.current);}}
+    onPointerUp={commit} onPointerCancel={commit} onKeyUp={commit} onBlur={commit}
+    className="pro-range pro-range-compact"
+    style={{"--fill":`${max>min?(shown-min)/(max-min)*100:0}%`} as CSSProperties}/>
+    {draft!==value && <span className="block text-[10px] text-graphite/60">{valueText(shown)} · обновление после отпускания</span>}
+  </>;
+}
+
+/** Schematic placement editor. Commit once on release to keep calculations responsive. */
+function OpeningPositionSketch({ opening, width, height, others, onCommit }: {
+  opening: FacadeOpening; width: number; height: number; others: FacadeOpening[];
+  onCommit: (position: { x: number; y: number }) => void;
+}) {
+  const [draft, setDraft] = useState<{ x: number; y: number } | null>(null);
+  const drag = useRef<{ dx: number; dy: number; x: number; y: number } | null>(null);
+  const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
+  const w = Math.max(0.1, width), h = Math.max(0.1, height);
+  const sx = 284 / w, sy = 114 / h;
+  const position = draft ?? opening;
+  const finish = () => {
+    if (!drag.current) return;
+    const { x, y } = drag.current;
+    drag.current = null;
+    setDraft(null);
+    setGuides({});
+    onCommit({ x, y });
+  };
+  return <div className="rounded-xl border border-line bg-smoke/50 p-2.5">
+    <div className="mb-1.5 flex items-center justify-between gap-2">
+      <span className="text-xs font-bold text-graphite">Положение на фасаде</span>
+      <span className="text-[10px] text-graphite/55">Перетащите проём</span>
+    </div>
+    <svg viewBox="0 0 300 130" preserveAspectRatio="none" className="block h-28 w-full touch-none rounded-lg bg-white"
+      onPointerMove={(event) => {
+        if (!drag.current) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        // The SVG uses a fixed coordinate system, including its margins.
+        const px = (event.clientX - rect.left) / rect.width * 300;
+        const py = (event.clientY - rect.top) / rect.height * 130;
+        let x = Math.max(0, Math.min(w - opening.width, (px - 8) / sx - drag.current.dx));
+        let y = opening.kind === "door" ? opening.y : Math.max(0, Math.min(h - opening.height, (122 - py) / sy - drag.current.dy));
+        const xs = [0, w / 2, w, ...others.flatMap((o) => [o.x, o.x + o.width / 2, o.x + o.width])];
+        const ys = [0, h / 2, h, ...others.flatMap((o) => [o.y, o.y + o.height / 2, o.y + o.height])];
+        const snap = (value: number, size: number, max: number, targets: number[], threshold: number) => {
+          let result = value, guide: number | undefined, best = threshold;
+          for (const target of targets) for (const offset of [0, size / 2, size]) {
+            const candidate = target - offset, distance = Math.abs(candidate - value);
+            if (candidate >= 0 && candidate <= max && distance < best) {
+              result = candidate; guide = target; best = distance;
+            }
+          }
+          return { result, guide };
+        };
+        const horizontal = snap(x, opening.width, w - opening.width, xs, 6 / sx);
+        const vertical = opening.kind === "door" ? { result: y, guide: undefined }
+          : snap(y, opening.height, h - opening.height, ys, 6 / sy);
+        x = horizontal.result; y = vertical.result;
+        setGuides({ x: horizontal.guide, y: vertical.guide });
+        drag.current.x = Math.round(x * 100) / 100;
+        drag.current.y = Math.round(y * 100) / 100;
+        setDraft({ x: drag.current.x, y: drag.current.y });
+      }}
+      onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
+      <rect x="8" y="8" width="284" height="114" rx="3" fill="#e7ebed" stroke="#aab4ba"/>
+      <path d="M8 122H292" stroke="#67747c" strokeWidth="2"/>
+      {others.map((other) => <rect key={other.id} x={8 + other.x * sx} y={122 - (other.y + other.height) * sy}
+        width={other.width * sx} height={other.height * sy} fill="#b9c3c9" stroke="#89969e" strokeWidth="1"/>)}
+      {guides.x !== undefined && <line x1={8 + guides.x * sx} x2={8 + guides.x * sx} y1="8" y2="122" stroke="#dc7c21" strokeDasharray="3 2" pointerEvents="none"/>}
+      {guides.y !== undefined && <line x1="8" x2="292" y1={122 - guides.y * sy} y2={122 - guides.y * sy} stroke="#dc7c21" strokeDasharray="3 2" pointerEvents="none"/>}
+      <rect x={8 + position.x * sx} y={122 - (position.y + opening.height) * sy}
+        width={opening.width * sx} height={opening.height * sy} rx="2" fill="#ffcc21" stroke="#997300" strokeWidth="1.5"
+        className="cursor-move" onPointerDown={(event) => {
+          const svg = event.currentTarget.ownerSVGElement;
+          if (!svg) return;
+          const rect = svg.getBoundingClientRect();
+          const px = (event.clientX - rect.left) / rect.width * 300;
+          const py = (event.clientY - rect.top) / rect.height * 130;
+          drag.current = { dx: (px - 8) / sx - opening.x, dy: (122 - py) / sy - opening.y, x: opening.x, y: opening.y };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}/>
+    </svg>
+  </div>;
+}
+
 export default function TestSidingCalculator({
   background = "smoke",
   variant = "test",
@@ -830,6 +938,38 @@ export default function TestSidingCalculator({
     const base = loadInput(storage.input, features.defaultOpenings);
     return base;
   });
+  // Keep immutable project snapshots. Selecting a wall alone does not create an undo step.
+  type ProjectSnapshot = { normal: SidingInput; perimeter: SidingPerimeter | null };
+  const history = useRef<{ present: ProjectSnapshot; past: ProjectSnapshot[]; future: ProjectSnapshot[] }>({
+    present: { normal: normalInput, perimeter }, past: [], future: [],
+  });
+  const [, refreshHistory] = useState(0);
+  const snapshotKey = (snapshot: ProjectSnapshot) => JSON.stringify({
+    normal: snapshot.normal,
+    perimeter: snapshot.perimeter ? { ...snapshot.perimeter, selected: 0, active: false } : null,
+  });
+  useEffect(() => {
+    const next = { normal: normalInput, perimeter };
+    const h = history.current;
+    if (snapshotKey(h.present) !== snapshotKey(next)) {
+      h.past.push(h.present);
+      if (h.past.length > 50) h.past.shift();
+      h.future = [];
+      refreshHistory((n) => n + 1);
+    }
+    h.present = next;
+  }, [normalInput, perimeter]);
+  const travelHistory = (direction: "undo" | "redo") => {
+    const h = history.current;
+    const source = direction === "undo" ? h.past : h.future;
+    const next = source.pop();
+    if (!next) return;
+    (direction === "undo" ? h.future : h.past).push(h.present);
+    h.present = next;
+    setNormalInput(next.normal);
+    setPerimeter(next.perimeter);
+    refreshHistory((n) => n + 1);
+  };
   const input = useMemo(
     () => buildActive && perimeter ? sidingWallInput(perimeter, perimeter.selected, normalInput) : normalInput,
     [buildActive, perimeter, normalInput],
@@ -896,8 +1036,10 @@ export default function TestSidingCalculator({
   }, [normalInput, facadeSettings, storage.perType, buildActive]);
   const houseFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
   const [cutPlanOpen, setCutPlanOpen] = useState(false);
+  const [highlightedPanel, setHighlightedPanel] = useState<number | null>(null);
+  const [pinnedPanel, setPinnedPanel] = useState<number | null>(null);
   const [colorsAllWalls, setColorsAllWalls] = useState(false);
-  const [collapsedOpenings, setCollapsedOpenings] = useState<Record<string, boolean>>({});
+  const [activeOpening, setActiveOpening] = useState<string | null>(null);
   const [wallFocusTick, setWallFocusTick] = useState(0);
   /* Режим просмотра построенного дома: «План» показывает «План фасада», «3D» — «3D построенный дом». */
   const [buildView, setBuildView] = useState<"plan" | "3d">(() => {
@@ -1293,27 +1435,35 @@ export default function TestSidingCalculator({
     ? maxGableWindowY(geometry, o.width, o.height)
     : Math.max(0, input.facadeHeight - o.height);
 
-  const addOpening = (kind: FacadeOpening["kind"]) =>
-    setInput((prev) => {
-      const width = geometry ? geometry.width : prev.facadeLength;
-      const height = geometry
-        ? geometry.mode === "side-gable"
-          ? Math.max(0.1, geometry.wallHeight)
-          : Math.max(0.1, geometry.gableHeight)
-        : prev.facadeHeight;
-      const created = createOpening(kind, width, height);
-      const clamped = clampOpening(created, width, height);
-      return {
-        ...prev,
-        openings: [
-          ...prev.openings,
-          geometry && kind === "window" ? clampGableOpening(clamped, geometry, clamped) : clamped,
-        ],
-      };
-    });
+  const addOpening = (kind: FacadeOpening["kind"], preset?: "standard" | "panoramic" | "entry") => {
+    const width = geometry ? geometry.width : input.facadeLength;
+    const height = geometry
+      ? geometry.mode === "side-gable" ? Math.max(0.1, geometry.wallHeight) : Math.max(0.1, geometry.gableHeight)
+      : input.facadeHeight;
+    const base = createOpening(kind, width, height);
+    const dimensions = preset === "panoramic" ? { width: 2.4, height: 2.1, y: 0.2 }
+      : preset === "entry" ? { width: 1, height: 2.1, y: 0 } : {};
+    const created = clampOpening({ ...base, ...dimensions, id: `o-${crypto.randomUUID()}` }, width, height);
+    const opening = geometry && kind === "window" ? clampGableOpening(created, geometry, created) : created;
+    setInput((prev) => ({ ...prev, openings: [...prev.openings, opening] }));
+    setActiveOpening(opening.id);
+  };
 
-  const removeOpening = (id: string) =>
+  const duplicateOpening = (opening: FacadeOpening) => {
+    const copy = clampOpening({
+      ...opening, id: `o-${crypto.randomUUID()}`,
+      x: opening.x + opening.width + 0.1 <= effWidth - opening.width
+        ? opening.x + opening.width + 0.1 : Math.max(0, opening.x - opening.width - 0.1),
+    }, effWidth, geometry?.totalHeight ?? input.facadeHeight);
+    const valid = geometry && copy.kind === "window" ? clampGableOpening(copy, geometry, copy) : copy;
+    setInput((prev) => ({ ...prev, openings: [...prev.openings, valid] }));
+    setActiveOpening(valid.id);
+  };
+
+  const removeOpening = (id: string) => {
     setInput((prev) => ({ ...prev, openings: prev.openings.filter((o) => o.id !== id) }));
+    setActiveOpening((current) => current === id ? null : current);
+  };
 
   /* БЛОК: Стены периметра — длины и индивидуальные высоты | ЗА ЧТО ОТВЕЧАЕТ: Данные для кнопок
      «Стена 1», «Стена 2»… и кнопок «Высота» в «Плане фасада» | ОТКУДА ДАННЫЕ: perimeter.points и perimeter.heights */
@@ -1327,8 +1477,19 @@ export default function TestSidingCalculator({
     }));
   }, [perimeter]);
 
+  const wallSelectionScroll = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const top = wallSelectionScroll.current;
+    if (top === null) return;
+    wallSelectionScroll.current = null;
+    // Flush layout before restoring the viewport when the selected wall has a different number of openings.
+    document.documentElement.getBoundingClientRect();
+    if (Math.abs(window.scrollY - top) > 1) window.scrollTo({ top, behavior: "instant" });
+  }, [selectedWallIndex, wallFocusTick]);
+
   const selectPerimeterWall = (index: number) => {
     if (!perimeter || index < 0 || index >= perimeterWalls.length) return;
+    wallSelectionScroll.current = window.scrollY;
     const next = { ...perimeter, selected: index, active: true };
     setPerimeter(next);
     setBuildActive(true);
@@ -1648,10 +1809,24 @@ export default function TestSidingCalculator({
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.7, ease }}
             className={dc(
-              "calc-input-panel space-y-6 rounded-3xl border border-line bg-white p-5 shadow-[0_2px_20px_rgba(20,25,27,0.05)] lg:p-6",
-              "space-y-3 rounded-2xl border border-line bg-white p-3 shadow-[0_2px_20px_rgba(20,25,27,0.05)] lg:p-4",
+              variant === "siding"
+                ? "calc-input-panel calc-input-panel--clean space-y-5 rounded-3xl border border-line bg-white p-5 shadow-[0_8px_28px_rgba(20,25,27,0.06)] lg:p-6"
+                : "calc-input-panel space-y-6 rounded-3xl border border-line bg-white p-5 shadow-[0_2px_20px_rgba(20,25,27,0.05)] lg:p-6",
+              variant === "siding"
+                ? "calc-input-panel--clean space-y-3 rounded-2xl border border-line bg-white p-3 shadow-[0_4px_18px_rgba(20,25,27,0.05)] lg:p-4"
+                : "space-y-3 rounded-2xl border border-line bg-white p-3 shadow-[0_2px_20px_rgba(20,25,27,0.05)] lg:p-4",
             )}
           >
+            {variant === "siding" && <div className="flex items-center justify-between gap-3 px-1">
+              <h3 className="text-[15px] font-black tracking-tight text-graphite">Настройки проекта</h3>
+              <div className="flex items-center gap-1">
+                <button type="button" aria-label="Отменить изменение" title="Отменить" disabled={!history.current.past.length}
+                  onClick={() => travelHistory("undo")} className="grid size-8 place-items-center rounded-lg border border-line hover:bg-smoke disabled:opacity-35"><Undo2 size={15}/></button>
+                <button type="button" aria-label="Повторить изменение" title="Повторить" disabled={!history.current.future.length}
+                  onClick={() => travelHistory("redo")} className="grid size-8 place-items-center rounded-lg border border-line hover:bg-smoke disabled:opacity-35"><Redo2 size={15}/></button>
+              </div>
+            </div>}
+            <div id="siding-wall-settings" className={variant === "siding" ? cn("rounded-2xl border border-white bg-white p-3.5 shadow-[0_2px_8px_rgba(20,25,27,0.035)]", dc("space-y-5", "space-y-2.5")) : undefined}>
             {gableType && (
               <div>
                 <GableFields
@@ -1832,20 +2007,16 @@ export default function TestSidingCalculator({
                     </>
                   )}
                 </div>
-                {/* Разделительная линия: под «Высота фасада» без фронтона, под «Смещение вершины» у фронтонов */}
-                <div className={dc("border-t border-line pt-4", "border-t border-line pt-2")}>
-                  <div className={dc("text-[12px]", "text-[11px]") + " font-extrabold uppercase tracking-wider text-graphite/50"}>Проёмы</div>
-                </div>
               </div>
             )}
 
             {/* БЛОК: Компактный редактор проёмов | ЗА ЧТО ОТВЕЧАЕТ: На стене — окна и двери; на отдельных фронтонах
                 («Фронтон», «Ломаный фронтон») — только окна, вписанные в контур кровли (дверь не добавляется).
                 Все три размера (ширина, высота, от земли) стоят в одной строке, бегунки уплотнены, карточку можно свернуть. */}
-            <div data-testid="siding-openings-block">
-              <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-graphite/70">
-                  <AppWindow size={13} strokeWidth={2.4} className="text-graphite/40" />
+            <div data-testid="siding-openings-block" className="border-t border-line pt-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[14px] font-extrabold text-graphite">
+                  <AppWindow size={16} strokeWidth={2.2} className="text-graphite/55" />
                   {standaloneGable ? "Окна" : "Окна и двери"}
                 </div>
                 <div className="flex items-center gap-1">
@@ -1855,7 +2026,7 @@ export default function TestSidingCalculator({
                   <button
                     type="button"
                     onClick={() => addOpening("window")}
-                    className="inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-graphite/30 px-2 text-[11px] font-extrabold text-graphite/75 transition-colors hover:border-pro hover:bg-pro/10 hover:text-graphite"
+                    className="inline-flex h-9 min-w-[84px] items-center justify-center gap-1 rounded-lg border border-line bg-white px-2 text-[12px] font-bold text-graphite transition-colors hover:border-pro hover:bg-pro/10"
                   >
                     <Plus size={11.5} strokeWidth={2.6} />
                     Окно
@@ -1864,7 +2035,7 @@ export default function TestSidingCalculator({
                     <button
                       type="button"
                       onClick={() => addOpening("door")}
-                      className="inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-graphite/30 px-2 text-[11px] font-extrabold text-graphite/75 transition-colors hover:border-pro hover:bg-pro/10 hover:text-graphite"
+                      className="inline-flex h-9 min-w-[84px] items-center justify-center gap-1 rounded-lg border border-line bg-white px-2 text-[12px] font-bold text-graphite transition-colors hover:border-pro hover:bg-pro/10"
                     >
                       <Plus size={11.5} strokeWidth={2.6} />
                       Дверь
@@ -1873,21 +2044,34 @@ export default function TestSidingCalculator({
                 </div>
               </div>
 
+              <label className="mb-2 flex items-center gap-2 text-xs font-semibold text-graphite/65">
+                Шаблон
+                <select value="" onChange={(event) => {
+                  const value = event.target.value as "standard" | "panoramic" | "entry";
+                  if (value) addOpening(value === "entry" ? "door" : "window", value);
+                }} className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-white px-2 text-graphite">
+                  <option value="">Добавить по шаблону</option>
+                  <option value="standard">Стандартное окно · 1 × 1 м</option>
+                  <option value="panoramic">Панорамное окно · 2,4 × 2,1 м</option>
+                  {!standaloneGable && <option value="entry">Входная дверь · 1 × 2,1 м</option>}
+                </select>
+              </label>
               {calc.openings.length > 0 && (
                 <div className="space-y-1.5">
                   {calc.openings.map((o, i) => {
                     const xRange = openingXRange(o);
                     const maxY = openingMaxY(o);
-                    const collapsed = Boolean(collapsedOpenings[o.id]);
+                    const collapsed = activeOpening !== o.id;
                     const centered = Math.abs(o.x - (xRange.min + xRange.max) / 2) < 0.005;
                     return (
                       <div
                         key={o.id}
                         data-testid={`siding-opening-card-${i}`}
-                        className="rounded-xl border border-line bg-smoke/45 px-2 py-1.5"
+                        className={cn("rounded-xl border bg-white p-2.5", collapsed ? "border-line" : "border-graphite/25 shadow-sm")}
                       >
                         <div className="flex items-center justify-between gap-1.5">
-                          <div className="flex min-w-0 items-center gap-1.5">
+                          <button type="button" onClick={() => setActiveOpening(collapsed ? o.id : null)}
+                            aria-expanded={!collapsed} className="flex min-w-0 items-center gap-1.5 text-left">
                             <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-graphite text-[10.5px] font-black text-white">
                               {openingLetter(i)}
                             </span>
@@ -1899,30 +2083,32 @@ export default function TestSidingCalculator({
                               )}
                               {o.kind === "window" ? "Окно" : "Дверь"}
                             </span>
-                            {/* Размер показывается в шапке карты только когда она свёрнута — в развёрнутой размеры задаются полями ниже */}
-                            {collapsed && (
-                              <span className="truncate text-[10.5px] font-semibold tabular text-graphite/50">
-                                {m2(o.width)}×{m2(o.height)} м
-                              </span>
-                            )}
-                          </div>
+                            <span className="truncate text-[10.5px] font-semibold tabular text-graphite/50">
+                                {m2(o.width)} × {m2(o.height)} м · {m2(o.y)} м
+                            </span>
+                          </button>
                           <div className="flex shrink-0 items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => setCollapsedOpenings((prev) => ({ ...prev, [o.id]: !prev[o.id] }))}
+                              onClick={() => setActiveOpening(collapsed ? o.id : null)}
                               aria-expanded={!collapsed}
                               aria-label={`${collapsed ? "Развернуть" : "Свернуть"} проём ${i + 1}`}
                               title={collapsed ? "Развернуть настройки" : "Свернуть настройки"}
-                              className="grid h-6 w-6 place-items-center rounded-md border border-line bg-white text-graphite/50 transition-colors hover:border-graphite/40 hover:text-graphite"
+                              className="grid size-8 place-items-center rounded-lg border border-line bg-white text-graphite/50 transition-colors hover:border-graphite/40 hover:text-graphite"
                             >
                               <ChevronDown size={12} strokeWidth={2.5} className={cn("transition-transform", !collapsed && "rotate-180")} />
+                            </button>
+                            <button type="button" onClick={() => duplicateOpening(o)}
+                              aria-label={`Дублировать проём ${i + 1}`} title="Дублировать проём"
+                              className="grid size-8 place-items-center rounded-lg border border-line bg-white text-graphite/55 hover:border-graphite/40 hover:text-graphite">
+                              <Copy size={14}/>
                             </button>
                             <button
                               type="button"
                               onClick={() => removeOpening(o.id)}
                               aria-label={`Удалить проём ${i + 1}`}
                               title="Удалить проём"
-                              className="grid h-6 w-6 place-items-center rounded-md border border-line bg-white text-graphite/50 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600"
+                              className="grid size-8 place-items-center rounded-lg border border-line bg-white text-graphite/50 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600"
                             >
                               <Trash2 size={11.5} strokeWidth={2.4} />
                             </button>
@@ -1930,7 +2116,7 @@ export default function TestSidingCalculator({
                         </div>
 
                         {!collapsed && (
-                          <div className="mt-1.5 space-y-1.5">
+                          <div className="mt-3 space-y-3 border-t border-line pt-3">
                             {/* Все 3 размера в одну строку: Ширина · Высота · От земли */}
                             <div className="grid grid-cols-3 gap-1.5">
                               <SidingField micro label="Ширина" icon={MoveHorizontal} value={o.width} onChange={(v) => patchOpening(o.id, { width: v })} />
@@ -1938,10 +2124,14 @@ export default function TestSidingCalculator({
                               <SidingField micro label={standaloneGable ? "От низа" : "От земли"} icon={MoveVertical} value={o.y} onChange={(v) => patchOpening(o.id, { y: v })} />
                             </div>
 
+                            <OpeningPositionSketch opening={o} width={effWidth}
+                              height={geometry?.totalHeight ?? input.facadeHeight}
+                              others={calc.openings.filter((other) => other.id !== o.id)}
+                              onCommit={(position) => patchOpening(o.id, position)}/>
                             {/* Горизонтальное положение */}
                             <div>
                               <div className="flex items-center justify-between gap-1 text-[9.5px] font-bold uppercase tracking-wide text-graphite/45">
-                                <span className="truncate">Положение по фасаду горизонтально</span>
+                                <span className="truncate">По горизонтали</span>
                                 <button
                                   type="button"
                                   onClick={() => patchOpening(o.id, { x: (xRange.min + xRange.max) / 2 })}
@@ -1951,19 +2141,14 @@ export default function TestSidingCalculator({
                                   По центру
                                 </button>
                               </div>
-                              <input
-                                type="range"
-                                aria-label={`Положение ${o.kind === "window" ? "окна" : "двери"} по фасаду горизонтально`}
-                                aria-valuetext={`${m2(o.x)} м от левого края`}
+                              <OpeningPositionRange
+                                label={`Положение ${o.kind === "window" ? "окна" : "двери"} по фасаду горизонтально`}
+                                valueText={v=>`${m2(v)} м от левого края`}
                                 min={xRange.min}
                                 max={xRange.max}
-                                step={geometry && o.kind === "window" ? "0.001" : "0.01"}
+                                step={geometry && o.kind === "window" ? 0.001 : 0.01}
                                 value={Math.max(xRange.min, Math.min(o.x, xRange.max))}
-                                onChange={(event) => patchOpening(o.id, { x: Number(event.target.value) })}
-                                className="pro-range pro-range-compact"
-                                style={{
-                                  "--fill": `${xRange.max > xRange.min ? ((o.x - xRange.min) / (xRange.max - xRange.min)) * 100 : 0}%`,
-                                } as React.CSSProperties}
+                                onCommit={v=>patchOpening(o.id,{x:v})}
                               />
                               <div className="flex items-center justify-between gap-1.5 text-[10px] font-semibold text-graphite/55">
                                 <SideDistanceInput
@@ -1989,22 +2174,19 @@ export default function TestSidingCalculator({
                             {o.kind === "window" && (
                               <div>
                                 <div className="flex items-center justify-between gap-1 text-[9.5px] font-bold text-graphite/45">
-                                  <span className="truncate uppercase tracking-wide">Положение по фасаду вертикально</span>
+                                  <span className="truncate uppercase tracking-wide">По вертикали</span>
                                   <span className="shrink-0 font-semibold tabular text-graphite/55">
                                     ↑ {m2(Math.max(0, (geometry?.totalHeight ?? input.facadeHeight) - o.y - o.height))} м
                                   </span>
                                 </div>
-                                <input
-                                  type="range"
-                                  aria-label="Положение окна по фасаду вертикально"
-                                  aria-valuetext={`${m2(o.y)} м ${standaloneGable ? "от основания фронтона" : "от земли"}`}
+                                <OpeningPositionRange
+                                  label="Положение окна по фасаду вертикально"
+                                  valueText={v=>`${m2(v)} м ${standaloneGable ? "от основания фронтона" : "от земли"}`}
                                   min={0}
                                   max={maxY}
-                                  step={geometry ? "0.001" : "0.01"}
+                                  step={geometry ? 0.001 : 0.01}
                                   value={Math.min(o.y, maxY)}
-                                  onChange={(event) => patchOpening(o.id, { y: Number(event.target.value) })}
-                                  className="pro-range pro-range-compact"
-                                  style={{ "--fill": `${maxY > 0 ? (o.y / maxY) * 100 : 0}%` } as React.CSSProperties}
+                                  onCommit={v=>patchOpening(o.id,{y:v})}
                                 />
                               </div>
                             )}
@@ -2047,7 +2229,7 @@ export default function TestSidingCalculator({
             {!standaloneGable && <div className={dc("space-y-4", "space-y-2")}>
               {/* Разделительная линия под блоком окон и дверей и заголовок «Углы фасада» */}
               <div className={dc("border-t border-line pt-4", "border-t border-line pt-2")}>
-                <div className={dc("text-[12px]", "text-[11px]") + " font-extrabold uppercase tracking-wider text-graphite/50"}>Углы фасада</div>
+                <div className="text-[14px] font-extrabold text-graphite">Углы фасада</div>
               </div>
               <EdgePicker title="Левая сторона фасада" value={input.leftEdge} onChange={(v) => set("leftEdge", v)} locked={Boolean(buildActive && perimeter)} />
               <EdgePicker title="Правая сторона фасада" value={input.rightEdge} onChange={(v) => set("rightEdge", v)} locked={Boolean(buildActive && perimeter)} />
@@ -2055,8 +2237,8 @@ export default function TestSidingCalculator({
 
             {/* БЛОК: Цвета материалов | ОТКУДА ДАННЫЕ: SIDING_TRIM_PARTS и каталог SIDING_PRODUCTS | КАК ИЗМЕНИТЬ: Товары и доступные оттенки задаются в src/data/sidingCatalog.ts. */}
             <div className={dc("mt-6 border-t border-line pt-5", "mt-3 border-t border-line pt-3")}>
-              <div className={dc("mb-2.5", "mb-1.5") + " flex items-center justify-between gap-3"}>
-                <div className={dc("text-[13px]", "text-[12px]") + " flex items-center gap-1.5 font-bold text-graphite/70"}>
+              <div className={dc("mb-2.5", "mb-2") + " flex items-center justify-between gap-3"}>
+                <div className="flex items-center gap-2 text-[14px] font-extrabold text-graphite">
                   <Palette size={14} strokeWidth={2.4} className="text-graphite/40" />
                   Цвета
                 </div>
@@ -2194,6 +2376,7 @@ export default function TestSidingCalculator({
                 Добавляется к количеству всего рассчитываемого товара
               </div>
             </div>
+            </div>
           </motion.div>
 
           {/* БЛОК: Правая колонка — план фасада, список проёмов, раскрой и спецификация | ЗА ЧТО ОТВЕЧАЕТ: Показывает все результаты расчёта | ОТКУДА ДАННЫЕ: Объект calc из calcSiding() | КАК ИЗМЕНИТЬ: Каждый блок подписан ниже */}
@@ -2220,7 +2403,17 @@ export default function TestSidingCalculator({
                   fallback={normalInput}
                   prices={prices}
                   focusTick={wallFocusTick}
-                  switcher={wallSwitcher}
+                  onSelectWall={selectPerimeterWall}
+                  colorsAllWalls={colorsAllWalls}
+                  onColorsAllWallsChange={setColorsAllWalls}
+                  onChooseColor={(part, id) => chooseColor(part === "panel" || !input.singleColor ? part : "panel", id)}
+                  colorRows={[
+                    { part: "panel", name: "Сайдинг ПВХ", current: getSidingPanelColor(input.colorId), colors: input.singleColor ? unifiedColors : applyColorSettings("panel", getAvailableSidingColors("panel")) },
+                    ...SIDING_TRIM_PARTS.map(({ key, name }) => ({
+                      part: key, name, current: getTrimColor(input, key),
+                      colors: input.singleColor ? unifiedColors : applyColorSettings(key, getAvailableSidingColors(key)),
+                    })),
+                  ]}
                 />
               </motion.div>
             ) : (
@@ -2300,14 +2493,24 @@ export default function TestSidingCalculator({
                 {planView !== "side1" && <HouseRoofSelector dims={houseDims} onChange={setHouseDims} />}
 
                 {/* План фасада остаётся в разметке и в других видах (скрыт), чтобы кнопка «Печать» всегда печатала план */}
-                <div id="plan-panel-side1" role="region" aria-label={facadeLabel} className={cn(dc("relative p-3", "relative p-2"), planView !== "side1" && "hidden")}>
+                <div id="plan-panel-side1" role="region" aria-label={facadeLabel} className={cn(dc("relative p-3", "relative p-2"), planView !== "side1" && "hidden")} data-testid="siding-panel-highlight">
                   <button
                     type="button"
                     onClick={() => setPlanZoomed(true)}
                     title="Открыть план на весь экран"
                     aria-label="Открыть план фасада на весь экран"
                     className="group/plan relative block w-full cursor-zoom-in overflow-x-auto text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pro"
+                    onMouseMove={(event) => {
+                      const piece = (event.target as Element).closest("[data-panel-number]");
+                      setHighlightedPanel(piece ? Number(piece.getAttribute("data-panel-number")) : null);
+                    }}
+                    onMouseLeave={() => setHighlightedPanel(null)}
                   >
+                    {highlightedPanel !== null && <style>{`
+                      [data-testid="siding-panel-highlight"] [data-panel-number="${highlightedPanel}"] rect {
+                        fill: #ffcb05 !important; fill-opacity: .65 !important;
+                        stroke: #9c6900 !important; stroke-width: 1.5px !important;
+                      }`}</style>}
                     {geometry
                       ? <GableFacadeScheme calc={calc} input={input} geometry={geometry} seams={seamPositions} svgRef={svgRef} dense={dense} />
                       : <FacadeScheme calc={calc} input={input} seams={seamPositions} svgRef={svgRef} dense={dense} />}
@@ -2460,9 +2663,21 @@ export default function TestSidingCalculator({
                           const separator = detail.indexOf(":");
                           const panelLabel = detail.slice(0, separator);
                           const description = detail.slice(separator + 1);
+                          const panel = calc.panelPlan.filter((p) => p.items.length > 1)[index]?.panel;
                           return (
-                            <li key={`cutting-${index}`} className={dc("text-[12.5px] leading-relaxed text-graphite/70", "text-[12px] leading-relaxed text-graphite/70")}>
-                              <b className="text-graphite">{panelLabel}:</b>{description}
+                            <li key={`cutting-${index}`}>
+                              <button type="button" onMouseEnter={() => setHighlightedPanel(panel ?? null)}
+                                onMouseLeave={() => setHighlightedPanel(pinnedPanel)} onFocus={() => setHighlightedPanel(panel ?? null)}
+                                onBlur={() => setHighlightedPanel(pinnedPanel)}
+                                aria-pressed={pinnedPanel === panel}
+                                onClick={() => {
+                                  const next = pinnedPanel === panel ? null : panel ?? null;
+                                  setPinnedPanel(next); setHighlightedPanel(next); setPlanView("side1");
+                                  requestAnimationFrame(() => document.getElementById("plan-panel-side1")?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+                                }}
+                                className="w-full rounded-lg px-2 py-1 text-left text-[12px] leading-relaxed text-graphite/70 hover:bg-pro/20 focus-visible:bg-pro/20">
+                                <b className="text-graphite">{panelLabel}:</b>{description}
+                              </button>
                             </li>
                           );
                         })}
@@ -2560,7 +2775,8 @@ export default function TestSidingCalculator({
                   Для {specMissing} поз. нет цены — их стоимость не включена в итог.
                 </div>
               )}
-              <div className="thin-scroll overflow-x-auto">
+              <MaterialCards rows={specRows} />
+              <div className="material-desktop-table overflow-x-auto thin-scroll">
                 <table className="w-full min-w-[720px] text-[13.5px]">
                   <thead>
                     <tr className="border-b border-line text-left text-[11px] uppercase tracking-wider text-graphite/45">

@@ -1,3 +1,4 @@
+import MaterialCards from "./MaterialCards";
 /* ============================================================================
  * ФАЙЛ: src/components/Calculator.tsx — Универсальный калькулятор потолков Грильято и Армстронг
  * ЗА ЧТО ОТВЕЧАЕТ: Выводит интерактивный расчёт потолка на страницах #/grilyato (mode="grilyato") и #/armstrong (mode="armstrong"): ввод длины и ширины помещения, выбор ячейки и цвета (для Грильято) или плиты, Т-профиля и угла с галереей фото (для Армстронга), выбор подвеса, ползунок запаса %, статус онлайн-проверки цен, карточку «Итого материалы», таблицу сметы, переход на печать и выгрузку CSV.
@@ -19,7 +20,8 @@ import {
 } from "lucide-react";
 import {
   CELL_SIZES, COLORS, GRILYATO_ALIGNMENT_LABELS,
-  GRILYATO_FLOOR_COLORS, GRILYATO_FLOOR_TYPES, GRILYATO_WALL_COLORS, GRILYATO_WALL_TYPES, HANGERS,
+  GRILYATO_FLOOR_COLORS, GRILYATO_FLOOR_TYPES, GRILYATO_WALL_COLORS, GRILYATO_WALL_TYPES,
+  HANGERS,
   calcGrilyato, calcGrilyatoByPlan, fmt, fmt1, fmtMoney, fmtPrice,
   getGrilyatoFloorColor, getGrilyatoWallColor,
   type CalcInput, type Grilyato3DViewMode, type GrilyatoCalcMode, type GrilyatoExactView, type GrilyatoPlanOptions,
@@ -87,7 +89,7 @@ function DimensionField(props: {
           <Ruler size={12} strokeWidth={2.4} className="text-graphite/40" />
           {label}
         </label>
-        <div className="mt-1 flex items-baseline gap-1">
+        <div className="calc-dimension-control mt-1 flex items-center gap-1">
           <input
             value={text}
             onChange={(e) => commit(e.target.value)}
@@ -109,7 +111,7 @@ function DimensionField(props: {
           <Ruler size={14} strokeWidth={2.4} className="text-graphite/40" />
           {label}
         </label>
-        <div className="flex items-baseline gap-1">
+        <div className="calc-dimension-control flex items-center gap-1">
           <input
             value={text}
             onChange={(e) => commit(e.target.value)}
@@ -506,7 +508,8 @@ export default function Calculator({
   const handleSelectCustomRoom = () => {
     if (customContour) {
       setRoomType("custom");
-      openRoomBuilder(false);
+      setCalcMode("exact");
+      setExactView("3d");
     } else {
       openRoomBuilder(true);
     }
@@ -515,6 +518,8 @@ export default function Calculator({
   const handleApplyContour = (contour: CustomRoomContour) => {
     setCustomContour(contour);
     setRoomType("custom");
+    setCalcMode("exact");
+    setExactView("3d");
     setBuilderOpen(false);
     setBuilderFresh(false);
   };
@@ -600,7 +605,7 @@ export default function Calculator({
         ? [
             `Способ расчёта;Точный расчёт (по плану монтажа);Раскладка;${GRILYATO_ALIGNMENT_LABELS[planOptions.alignment]};Несущая ${armstrong ? "3,7 м" : "2,4 м"};${
               planOptions.railDirection === "length" ? "Вдоль длины" : "Вдоль ширины"
-            };Обрезки;${planOptions.reuseOffcuts ? "учитываются" : "без учёта"}`,
+            };Сдвиг сетки;X ${planOptions.offsetXmm} мм / Y ${planOptions.offsetYmm} мм;Обрезки;${planOptions.reuseOffcuts ? "учитываются" : "без учёта"}`,
           ]
         : []),
       ``,
@@ -678,7 +683,7 @@ export default function Calculator({
                   onClick={() => setCalcMode("formula")}
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-lg font-extrabold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
-                    dc("h-9 px-4 text-[13px]", "h-8 px-3.5 text-[12.5px]"),
+                dc("h-9 px-4 text-[13px]", "h-8 min-w-[132px] px-2.5 text-[11px]"),
                     calcMode === "formula"
                       ? "bg-graphite text-white shadow-[0_3px_10px_rgba(20,25,27,0.22)]"
                       : "text-graphite/65 hover:bg-smoke hover:text-graphite",
@@ -697,7 +702,7 @@ export default function Calculator({
                   onClick={() => setCalcMode("exact")}
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-lg font-extrabold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
-                    dc("h-9 px-4 text-[13px]", "h-8 px-3.5 text-[12.5px]"),
+                dc("h-9 px-4 text-[13px]", "h-8 min-w-[132px] px-2.5 text-[11px]"),
                     calcMode === "exact"
                       ? "bg-graphite text-white shadow-[0_3px_10px_rgba(20,25,27,0.22)]"
                       : "text-graphite/65 hover:bg-smoke hover:text-graphite",
@@ -722,11 +727,20 @@ export default function Calculator({
             viewport={{ once: true, margin: "-60px" }}
             transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
             className={dc(
-              "calc-input-panel rounded-3xl bg-white border border-line p-5 lg:p-6 shadow-[0_2px_20px_rgba(20,25,27,0.05)] space-y-7",
-              "calc-input-panel rounded-2xl bg-white border border-line p-3 lg:p-4 shadow-[0_2px_20px_rgba(20,25,27,0.05)] space-y-3.5",
+              "calc-input-panel calc-input-panel--clean rounded-3xl bg-[#f5f5f2] border border-[#e8e7e1] p-5 lg:p-6 shadow-[0_8px_28px_rgba(20,25,27,0.06)] space-y-5",
+              "calc-input-panel calc-input-panel--clean rounded-2xl bg-[#f5f5f2] border border-[#e8e7e1] p-3 lg:p-4 shadow-[0_4px_18px_rgba(20,25,27,0.05)] space-y-3",
             )}
           >
-            <div className={dc("space-y-5", "space-y-2.5")}>
+            <div className="flex items-center justify-between gap-3 px-1">
+              <div>
+                <h3 className="text-[15px] font-black tracking-tight text-graphite">Настройки проекта</h3>
+              </div>
+            </div>
+            <div className={cn("rounded-2xl border border-white bg-white p-3.5 shadow-[0_2px_8px_rgba(20,25,27,0.035)]", dc("space-y-5", "space-y-2.5"))}>
+              <div className="flex items-center justify-between border-b border-line/70 pb-2">
+                <span className="text-[12px] font-extrabold text-graphite">Помещение</span>
+                <span className="text-[10px] font-semibold text-graphite/40">Форма и просмотр</span>
+              </div>
               <div>
                 <div className={dc("text-[12px] font-extrabold uppercase tracking-wider text-graphite/50 mb-2", "text-[11px] font-extrabold uppercase tracking-wider text-graphite/50 mb-1.5")}>
                   Тип помещения
@@ -827,141 +841,12 @@ export default function Calculator({
                 </div>
               )}
 
-              {/* БЛОК: Стены и Пол (только в 3D-виде на страницах Грильято и Армстронг) | ЗА ЧТО ОТВЕЧАЕТ: Отделка стен
-                  («Кирпич», «Бетон», «Обои», «Краска») и цвет стен, покрытие и цвет пола в 3D-виде | ОТКУДА ДАННЫЕ:
-                  GRILYATO_WALL_TYPES, GRILYATO_WALL_COLORS, GRILYATO_FLOOR_TYPES, GRILYATO_FLOOR_COLORS из src/data/grilyato.ts |
-                  КАК ИЗМЕНИТЬ: Список кнопок и цветов — в src/data/grilyato.ts; кружки цветов идентичны странице «Сайдинг» */}
-              {show3D && (
-                <>
-                  <div data-testid={armstrong ? "armstrong-3d-wall-colors" : "grilyato-3d-wall-colors"}>
-                    <div className="mb-1 flex items-baseline justify-between gap-2">
-                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-graphite/50">
-                        Стены
-                      </span>
-                      <span className="text-[10.5px] font-semibold text-graphite/45">
-                        {selectedWallColor.name}
-                      </span>
-                    </div>
-                    <div
-                      className="grid grid-cols-4 gap-1 rounded-xl bg-smoke p-1"
-                      role="group"
-                      aria-label="Отделка стен"
-                      data-testid={armstrong ? "armstrong-3d-wall-types" : "grilyato-3d-wall-types"}
-                    >
-                      {GRILYATO_WALL_TYPES.map((wt) => {
-                        const active = surfaces3D.wallType === wt.id;
-                        return (
-                          <button
-                            key={wt.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => setSurfaces3D((p) => ({ ...p, wallType: wt.id }))}
-                            className={cn(
-                              "inline-flex min-h-7 items-center justify-center rounded-lg px-1.5 py-1 text-[11px] font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
-                              active
-                                ? "bg-graphite text-white shadow-sm"
-                                : "text-graphite/65 hover:bg-white hover:text-graphite",
-                            )}
-                          >
-                            {wt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div
-                      className="mt-1.5 flex flex-wrap items-center gap-1 rounded-lg border border-line bg-white px-2 py-1.5 sm:gap-1.5"
-                      role="radiogroup"
-                      aria-label="Цвет стен"
-                    >
-                      {GRILYATO_WALL_COLORS.map((c) => {
-                        const active = surfaces3D.wallColorId === c.id;
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            aria-label={`Цвет стен: ${c.name}`}
-                            title={c.name}
-                            onClick={() => setSurfaces3D((p) => ({ ...p, wallColorId: c.id }))}
-                            className={cn(
-                              "h-[18px] w-[18px] rounded-full border border-graphite/15 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
-                              active ? "scale-110 ring-2 ring-pro" : "hover:scale-110",
-                            )}
-                            style={{ background: c.hex }}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div data-testid={armstrong ? "armstrong-3d-floor" : "grilyato-3d-floor"}>
-                    <div className="mb-1 flex items-baseline justify-between gap-2">
-                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-graphite/50">
-                        Пол
-                      </span>
-                      <span className="text-[10.5px] font-semibold text-graphite/45">
-                        {selectedFloorColor.name}
-                      </span>
-                    </div>
-                    <div
-                      className="grid grid-cols-3 gap-1 rounded-xl bg-smoke p-1"
-                      role="group"
-                      aria-label="Покрытие пола"
-                    >
-                      {GRILYATO_FLOOR_TYPES.map((ft) => {
-                        const active = surfaces3D.floorType === ft.id;
-                        return (
-                          <button
-                            key={ft.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => setSurfaces3D((p) => ({ ...p, floorType: ft.id }))}
-                            className={cn(
-                              "inline-flex min-h-7 items-center justify-center rounded-lg px-1.5 py-1 text-[11px] font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
-                              active
-                                ? "bg-graphite text-white shadow-sm"
-                                : "text-graphite/65 hover:bg-white hover:text-graphite",
-                            )}
-                          >
-                            {ft.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div
-                      className="mt-1.5 flex flex-wrap items-center gap-1 rounded-lg border border-line bg-white px-2 py-1.5 sm:gap-1.5"
-                      role="radiogroup"
-                      aria-label="Цвет пола"
-                    >
-                      {GRILYATO_FLOOR_COLORS.map((c) => {
-                        const active = surfaces3D.floorColorId === c.id;
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            aria-label={`Цвет пола: ${c.name}`}
-                            title={c.name}
-                            onClick={() => setSurfaces3D((p) => ({ ...p, floorColorId: c.id }))}
-                            className={cn(
-                              "h-[18px] w-[18px] rounded-full border border-graphite/15 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pro",
-                              active ? "scale-110 ring-2 ring-pro" : "hover:scale-110",
-                            )}
-                            style={{ background: c.hex }}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                </>
-              )}
-
               {activeContour ? (
                 <RoomContourMiniPreview
                   contour={activeContour}
                   compact={compact}
+                  showEditHint={false}
+                  showEditAction={false}
                   onEdit={() => openRoomBuilder(false)}
                 />
               ) : (
@@ -1101,6 +986,11 @@ export default function Calculator({
               </div>
             ) : (
             <>
+            <div className={cn("rounded-2xl border border-white bg-white p-3.5 shadow-[0_2px_8px_rgba(20,25,27,0.035)]", dc("space-y-4", "space-y-2.5"))}>
+            <div className="flex items-center justify-between border-b border-line/70 pb-2">
+              <span className="text-[12px] font-extrabold text-graphite">Потолочная система</span>
+              <span className="text-[10px] font-semibold text-graphite/40">Ячейка и цвет профилей</span>
+            </div>
             {/* БЛОК: Выбор размера ячейки Грильято и превью чертежа | ЗА ЧТО ОТВЕЧАЕТ: Кнопки 50×50, 75×75, 100×100 и карточка со схемой кассеты: миниатюра того же размера, что фото в блоке «Профиль» на странице «Армстронг», подписи — справа от схемы | ОТКУДА ДАННЫЕ: CELL_SIZES из src/data/grilyato.ts и CellSchemePreview.tsx | КАК ИЗМЕНИТЬ: В src/data/grilyato.ts и src/components/CellScheme.tsx */}
             <div>
               <div className={dc("text-[13px] font-bold text-graphite/70 mb-2.5 flex items-center gap-1.5", "text-[11.5px] font-bold text-graphite/70 mb-1.5 flex items-center gap-1.5")}>
@@ -1178,10 +1068,16 @@ export default function Calculator({
                 })}
               </div>
             </div>
+            </div>
             </>
             )}
 
             {/* БЛОК: Выбор длины подвеса | ЗА ЧТО ОТВЕЧАЕТ: 4 кнопки длины подвеса (275, 500, 1000, 1500 мм) | ОТКУДА ДАННЫЕ: HANGERS из src/data/grilyato.ts | КАК ИЗМЕНИТЬ: Отредактируйте массив HANGERS в src/data/grilyato.ts */}
+            <div className={cn("rounded-2xl border border-white bg-white p-3.5 shadow-[0_2px_8px_rgba(20,25,27,0.035)]", dc("space-y-4", "space-y-2.5"))}>
+              <div className="flex items-center justify-between border-b border-line/70 pb-2">
+                <span className="text-[12px] font-extrabold text-graphite">Монтаж</span>
+                <span className="text-[10px] font-semibold text-graphite/40">Подвес и запас</span>
+              </div>
             <div>
               <div className={dc("text-[13px] font-bold text-graphite/70 mb-2.5 flex items-center gap-1.5", "text-[11.5px] font-bold text-graphite/70 mb-1.5 flex items-center gap-1.5")}>
                 <MoveVertical size={14} strokeWidth={2.4} className="text-graphite/40" />
@@ -1239,6 +1135,7 @@ export default function Calculator({
                 Добавляется к количеству всего рассчитываемого товара
               </div>
             </div>
+            </div>
           </motion.div>
 
           {/* БЛОК: Правая колонка в режиме «Точный расчёт» — закреплённый план монтажа или 3D-вид | ЗА ЧТО ОТВЕЧАЕТ: Как «План фасада» на странице «Сайдинг»: ячейка тянется на всю высоту левой колонки, а план (или 3D-вид) при прокрутке останавливается под шапкой и остаётся на виду, пока листаются настройки слева. «Итого материалы» и «Спецификация» при этом идут ниже на всю ширину | ОТКУДА ДАННЫЕ: exactRes.plan; отступ от шапки — planStickyTop; правила закрепления — класс .plan-sticky в src/index.css | КАК ИЗМЕНИТЬ: Содержимое карточек — в PlanPreview.tsx, ArmstrongPlanPreview.tsx, Grilyato3D.tsx и Armstrong3D.tsx */}
@@ -1259,13 +1156,28 @@ export default function Calculator({
                 wallColorId={surfaces3D.wallColorId}
                 floorType={surfaces3D.floorType}
                 floorColorId={surfaces3D.floorColorId}
+                tileGlossy={surfaces3D.tileGlossy}
+                onChangeSurfaces={(next) => setSurfaces3D((previous) => ({ ...previous, ...next }))}
                 compact={compact}
                 tileId={tileId}
+                profileId={profileId}
+                profileOptions={profileOptions}
+                onChangeProfile={setProfileId}
+                tileOptions={tileOptions}
+                onChangeTile={setTileId}
               />
             )}
 
             {show3D && exactRes && !armstrong && (
               <Grilyato3DPreview
+                tileGlossy={surfaces3D.tileGlossy}
+                onChangeSurfaces={(next) => setSurfaces3D((previous) => ({ ...previous, ...next }))}
+                cellMm={input.cellMm}
+                colorId={input.colorId}
+                cellOptions={cellOptions}
+                colorOptions={colorOptions}
+                onChangeCellMm={(mm) => set("cellMm", mm)}
+                onChangeColorId={(id) => set("colorId", id as CalcInput["colorId"])}
                 input={input}
                 plan={exactRes.plan}
                 viewMode={viewMode3D}
@@ -1334,7 +1246,6 @@ export default function Calculator({
 
               {/* БЛОК: Тёмная карточка «Итого материалы» | ЗА ЧТО ОТВЕЧАЕТ: Крупная анимированная сумма в рублях, цена за м², число позиций и выбранная конфигурация | ОТКУДА ДАННЫЕ: totalShown и поля объекта res | КАК ИЗМЕНИТЬ: Поменяйте подписи строк внутри блока */}
               <div className={dc("calc-total-card rounded-2xl bg-graphite text-white p-5 flex flex-col justify-between shadow-[0_16px_40px_rgba(20,25,27,0.35)] relative overflow-hidden", "calc-total-card rounded-xl bg-graphite text-white p-4 flex flex-col justify-between shadow-[0_16px_40px_rgba(20,25,27,0.35)] relative overflow-hidden")}>
-                <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full bg-pro/15 blur-2xl" />
                 <div className={cn("relative", (exactMode || !showPlan) && "md:flex md:items-center md:justify-between md:gap-10")}>
                   <div className="shrink-0">
                     <div className="text-[11.5px] font-extrabold tracking-[0.16em] uppercase text-white/50">
@@ -1454,7 +1365,8 @@ export default function Calculator({
                 </div>
               )}
 
-              <div className="overflow-x-auto thin-scroll">
+              <MaterialCards rows={res.rows} />
+              <div className="material-desktop-table overflow-x-auto thin-scroll">
                 <table className="w-full min-w-[720px] text-[13.5px]">
                   <thead>
                     <tr className="text-left text-[11px] uppercase tracking-wider text-graphite/45 border-b border-line">

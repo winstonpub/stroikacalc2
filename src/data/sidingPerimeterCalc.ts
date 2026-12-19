@@ -9,6 +9,22 @@ import {
 import { calcTestFacade, resolveSeamPositions, type GableGeometry, type HProfilePlacement } from "./testFacade";
 import type { PriceMap } from "./prices";
 
+// Reuse unchanged walls while another wall is being edited.
+const seamCache=new Map<string,number[]>();
+const facadeCache=new Map<string,ReturnType<typeof calcTestFacade>>();
+function remember<T>(cache:Map<string,T>,key:string,calculate:()=>T):T {
+  const cached=cache.get(key);
+  if(cached!==undefined){cache.delete(key);cache.set(key,cached);return cached;}
+  const value=calculate();
+  cache.set(key,value);
+  if(cache.size>128)cache.delete(cache.keys().next().value!);
+  return value;
+}
+function cachedFacade(input:SidingInput,geometry:GableGeometry|null,placement:HProfilePlacement,seams:number[]) {
+  return remember(facadeCache,JSON.stringify([input,geometry,placement,seams]),
+    ()=>calcTestFacade(input,geometry,placement,seams));
+}
+
 /** Та же подборка швов по стоимости, что и у открытой стены в плане фасада. */
 export function sidingSeams(
   input: SidingInput,
@@ -17,12 +33,13 @@ export function sidingSeams(
   prices: PriceMap,
 ): number[] {
   if (placement !== "optimal") return resolveSeamPositions(input, geometry, placement);
+  return remember(seamCache,JSON.stringify([input,geometry,placement,prices]),()=>{
   let best: number[] = [];
   let bestCost = Infinity;
   let bestPanels = Infinity;
   for (const variant of ["symmetric", "left", "right"] as const) {
     const seams = resolveSeamPositions(input, geometry, variant);
-    const result = calcTestFacade(input, geometry, variant, seams);
+    const result = cachedFacade(input, geometry, variant, seams);
     let cost = 0;
     let panels = 0;
     for (const row of result.table) {
@@ -37,6 +54,7 @@ export function sidingSeams(
     }
   }
   return best;
+  });
 }
 
 /** Суммирует включённые стены; общий угол покупается один раз на стык двух стен. */
@@ -59,7 +77,7 @@ export function calcSidingPerimeter(
     const wallGeometry = sidingWallGeometry(perimeter, index);
     /* У каждой стены своя раскладка H-профиля; по умолчанию — «Самый выгодный». */
     const wallPlacement = placement === "optimal" ? sidingWallHPlacement(perimeter, index) : placement;
-    return calcTestFacade(input, wallGeometry, wallPlacement, sidingSeams(input, wallGeometry, wallPlacement, prices));
+    return cachedFacade(input, wallGeometry, wallPlacement, sidingSeams(input, wallGeometry, wallPlacement, prices));
   });
   let netArea = 0;
   let includedCount = 0;

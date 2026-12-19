@@ -155,6 +155,7 @@ export interface Grilyato3DSurfaces {
   wallColorId: string;
   floorType: GrilyatoFloorType;
   floorColorId: string;
+  tileGlossy?: boolean;
 }
 
 export const DEFAULT_GRILYATO_3D_SURFACES: Grilyato3DSurfaces = {
@@ -182,7 +183,7 @@ export function loadGrilyato3DSurfaces(): Grilyato3DSurfaces {
     const floorColorId = GRILYATO_FLOOR_COLORS.some((c) => c.id === parsed.floorColorId)
       ? String(parsed.floorColorId)
       : DEFAULT_GRILYATO_FLOOR_COLOR;
-    return { wallType: parseWallType(parsed.wallType), wallColorId, floorType, floorColorId };
+    return { wallType: parseWallType(parsed.wallType), wallColorId, floorType, floorColorId, tileGlossy: parsed.tileGlossy === true };
   } catch {
     return DEFAULT_GRILYATO_3D_SURFACES;
   }
@@ -302,6 +303,8 @@ export function loadGrilyatoPlanOptions(): GrilyatoPlanOptions {
             ? "topLeft"
             : "center",
       railDirection: parsed.railDirection === "width" ? "width" : "length",
+      offsetXmm: Number.isFinite(parsed.offsetXmm) ? Math.max(-300, Math.min(300, Math.round(parsed.offsetXmm!))) : 0,
+      offsetYmm: Number.isFinite(parsed.offsetYmm) ? Math.max(-300, Math.min(300, Math.round(parsed.offsetYmm!))) : 0,
       reuseOffcuts:
         typeof parsed.reuseOffcuts === "boolean"
           ? parsed.reuseOffcuts
@@ -432,6 +435,8 @@ export function loadArmstrongPlanOptions(): GrilyatoPlanOptions {
           ? parsed.alignment
           : "center",
       railDirection: parsed.railDirection === "width" ? "width" : "length",
+      offsetXmm: Number.isFinite(parsed.offsetXmm) ? Math.max(-300, Math.min(300, Math.round(parsed.offsetXmm!))) : 0,
+      offsetYmm: Number.isFinite(parsed.offsetYmm) ? Math.max(-300, Math.min(300, Math.round(parsed.offsetYmm!))) : 0,
       reuseOffcuts: typeof parsed.reuseOffcuts === "boolean" ? parsed.reuseOffcuts : DEFAULT_GRILYATO_PLAN_OPTIONS.reuseOffcuts,
     };
   } catch {

@@ -25,6 +25,7 @@ import {
   type SidingInput,
   type SidingPiece,
 } from "./siding";
+import { sidingProfileSpans } from "./sidingProfileSpans";
 
 export type TestFacadeMode = "side" | "side-gable" | "gable" | "broken-gable";
 
@@ -488,16 +489,6 @@ export function gableHeightAtX(geometry: GableGeometry, x: number): number {
   return profile[profile.length - 1].y;
 }
 
-function unionLength(intervals: [number, number][]): number {
-  let end = 0;
-  let length = 0;
-  for (const [a, b] of intervals.sort((x, y) => x[0] - y[0])) {
-    length += Math.max(0, b - Math.max(end, a));
-    end = Math.max(end, b);
-  }
-  return length;
-}
-
 /* БЛОК: Размеры фасада в миллиметрах (facadeLengthMm, facadeHeightMm) */
 function facadeLengthMm(input: SidingInput, geometry: GableGeometry | null): number {
   return Math.max(100, Math.round((geometry ? geometry.width : input.facadeLength) * 1000));
@@ -857,10 +848,8 @@ export function calcTestFacade(
   let hLengthMm = 0;
   for (const sx of seams) {
     const height = geometry ? gableHeightAtX(geometry, sx / 1000) * 1000 : H;
-    const covered = unionLength(openings
-      .filter((o) => sx >= o.x * 1000 && sx <= (o.x + o.width) * 1000)
-      .map((o) => [o.y * 1000, Math.min(height, (o.y + o.height) * 1000)] as [number, number]));
-    hLengthMm += Math.max(0, height - covered);
+    hLengthMm += sidingProfileSpans(sx/1000,height/1000,openings,.0325)
+      .reduce((sum,[bottom,top])=>sum+(top-bottom)*1000,0);
   }
   hLengthMm = Math.ceil(hLengthMm);
 

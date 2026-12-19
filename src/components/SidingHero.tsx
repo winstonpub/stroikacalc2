@@ -28,7 +28,7 @@ export default function SidingHero({
   const aboutVisible = useSiteSettings().aboutVisible.siding;
 
   return (
-    <section id="top" className="relative overflow-hidden bg-graphite text-white">
+    <section id="top" className="relative isolate overflow-hidden bg-graphite text-white">
       {/* БЛОК: Фоновая фотография фасада и градиенты | ЗА ЧТО ОТВЕЧАЕТ: Визуальный фон под текстом баннера | ОТКУДА ДАННЫЕ: Файл public/images/siding-hero.jpg | КАК ИЗМЕНИТЬ: Замените изображение public/images/siding-hero.jpg или поменяйте путь в src */}
       <div className="absolute inset-0">
         <img

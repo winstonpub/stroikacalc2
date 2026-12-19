@@ -344,10 +344,60 @@ input.no-spin {
   display: none;
 }
 
+/* Скрытый до печати лист чертежа с собственной SVG-легендой. */
+.plan-print-only {
+  display: none;
+}
+
 @media print {
   @page {
     size: A4 portrait;
     margin: 0;
+  }
+
+  @page plan-landscape {
+    size: A4 landscape;
+    margin: 0;
+  }
+
+  body.plan-print-active {
+    page: plan-landscape !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: 210mm !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+    background: #fff !important;
+  }
+
+  body.plan-print-active #root {
+    display: none !important;
+  }
+  body.plan-print-active .plan-print-only {
+    display: block !important;
+    position: fixed !important;
+    inset: 0 !important;
+    width: 297mm !important;
+    height: 210mm !important;
+    margin: 0 !important;
+    padding: 4mm !important;
+    box-sizing: border-box !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+  body.plan-print-active .plan-print-only svg {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+  }
+  body.plan-print-active * {
+    visibility: hidden !important;
+  }
+  body.plan-print-active .plan-print-only,
+  body.plan-print-active .plan-print-only * {
+    visibility: visible !important;
   }
 
   body.spec-print-overlay #root {
@@ -362,7 +412,7 @@ input.no-spin {
     background: #fff !important;
     height: auto !important;
     min-height: 0 !important;
-    overflow: hidden !important;
+    overflow: visible !important;
   }
 
   body.spec-print-active header,
@@ -372,10 +422,9 @@ input.no-spin {
 
   body.spec-print-active .spec-print-area {
     padding: 14mm 12mm !important;
-    max-height: 297mm;
-    overflow: hidden !important;
-    break-after: avoid;
-    page-break-after: avoid;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
   }
 
   body.spec-print-active * {
@@ -425,12 +474,17 @@ input.no-spin {
     border-right: 1px solid #e5e4e0 !important;
     border-bottom: 1px solid #e5e4e0 !important;
   }
+  body.spec-print-active .spec-print-area [class*="grid"] > div:nth-child(n + 6) {
+    display: none !important;
+  }
 
   body.spec-print-active .spec-print-table {
     border: 1px solid #e5e4e0 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
     overflow: visible !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
   }
   body.spec-print-active .spec-print-table > div {
     overflow: visible !important;
@@ -445,11 +499,13 @@ input.no-spin {
     display: table-header-group !important;
   }
   body.spec-print-active .spec-print-table tfoot {
-    display: table-row-group !important;
+    display: table-footer-group !important;
     break-inside: avoid;
+    page-break-inside: avoid;
   }
   body.spec-print-active .spec-print-table tr {
-    break-inside: avoid;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
   body.spec-print-active .spec-print-table th,
   body.spec-print-active .spec-print-table td {
@@ -477,7 +533,8 @@ input.no-spin {
     border-radius: 0 !important;
     margin: 0 0 10px !important;
     padding: 6px 8px !important;
-    break-inside: avoid;
+    break-inside: avoid-page;
+    page-break-inside: avoid;
   }
   body.spec-print-active .spec-print-plan-svg {
     display: block !important;
@@ -685,6 +742,10 @@ input.no-spin {
   font-weight: 900;
   letter-spacing: .18em;
 }
+.calc-input-panel--clean::before {
+  content: none;
+  display: none;
+}
 .calc-input-panel > div {
   scroll-margin-top: 110px;
 }
@@ -712,25 +773,24 @@ input.no-spin {
 
 /* Выделенная карточка сметы: компактная панель показателей с выразительной суммой. */
 .calc-total-card {
-  min-height: 148px;
-  padding: 24px 28px !important;
-  border-radius: 22px !important;
+  min-height: 96px;
+  padding: 14px 18px !important;
+  border-radius: 16px !important;
   background:
-    radial-gradient(circle at 92% 10%, rgba(255,203,5,.18), transparent 26%),
-    linear-gradient(118deg, #20282b 0%, #273236 58%, #20282b 100%) !important;
+    linear-gradient(118deg, #20282b 0%, #252d30 58%, #20282b 100%) !important;
   border: 1px solid rgba(255,255,255,.12) !important;
-  box-shadow: 0 20px 46px rgba(20,25,27,.22), inset 0 1px 0 rgba(255,255,255,.06) !important;
+  box-shadow: 0 12px 28px rgba(20,25,27,.18), inset 0 1px 0 rgba(255,255,255,.06) !important;
 }
 .calc-total-card > .relative > .shrink-0 > div:last-child {
-  font-size: clamp(36px, 4vw, 52px) !important;
+  font-size: clamp(30px, 3vw, 36px) !important;
   letter-spacing: -.055em;
-  text-shadow: 0 0 28px rgba(255,203,5,.2);
+  text-shadow: none;
 }
 .calc-total-card > .relative > div:last-child {
-  gap: 10px 24px !important;
+  gap: 4px 24px !important;
 }
 .calc-total-card > .relative > div:last-child > div {
-  padding: 8px 0;
+  padding: 3px 0;
   border-bottom: 1px solid rgba(255,255,255,.09);
 }
 .calc-spec-card {
@@ -764,7 +824,7 @@ input.no-spin {
   padding-bottom: 15px !important;
 }
 .calc-spec-card table tbody tr:nth-child(even) {
-  background: #fafaf8;
+  background: #f6f6f3;
 }
 .calc-spec-card table tbody tr:hover {
   background: rgba(255,203,5,.12) !important;
@@ -841,10 +901,10 @@ input.no-spin {
   }
   .calc-total-card {
     min-height: 0;
-    padding: 20px !important;
+    padding: 14px !important;
   }
   .calc-total-card > .relative > .shrink-0 > div:last-child {
-    font-size: 36px !important;
+    font-size: 32px !important;
   }
   .calc-spec-card > div:first-child {
     padding-inline: 14px !important;
@@ -852,5 +912,127 @@ input.no-spin {
   .calc-visual-card .ceiling-3d-fit {
     min-height: 280px;
     max-height: 360px !important;
+  }
+}
+
+/* Clip the WebGL canvas to the rounded preview card on both ceiling pages. */
+.calc-visual-card[data-testid="armstrong-3d-card"],
+.calc-visual-card[data-testid="grilyato-3d-card"] {
+  clip-path: inset(0 round 24px);
+  isolation: isolate;
+}
+
+/* Light drawing surface for the siding elevation and its enlarged view. */
+.calc-visual-card[data-testid="facade-plan-card"] #plan-panel-side1 {
+  background: #f8f8f5;
+}
+.siding-facade-drawing {
+  background: #fff;
+  border-radius: 12px;
+}
+@media print {
+  .siding-facade-drawing {
+    background: #fff;
+    border-radius: 0;
+  }
+}
+
+/* Match the facade plan card to the light drafting surface. */
+.calc-visual-card[data-testid="facade-plan-card"] {
+  background: #fff !important;
+}
+.calc-visual-card[data-testid="facade-plan-card"] > div:first-child {
+  background: #f8f8f5 !important;
+  color: #20282b;
+  border-bottom-color: #e5e4e0 !important;
+}
+.calc-visual-card[data-testid="facade-plan-card"] > div:first-child span {
+  color: inherit !important;
+}
+.calc-visual-card[data-testid="facade-plan-card"] > div:first-child svg {
+  color: #687275 !important;
+}
+.calc-visual-card[data-testid="facade-plan-card"] > div:nth-child(2) {
+  background: #f5f5f2;
+}
+
+/* Keep the siding drawing and cutting cards free of decorative shadows. */
+.calc-visual-card[data-testid="facade-plan-card"],
+.calc-visual-card[data-testid="facade-plan-card"]:hover,
+[data-calculator="siding"] [data-testid="cutting-plan-card"] {
+  box-shadow: none !important;
+}
+
+/* The SVG overlay retains labels and pointer controls above the WebGL canvas. */
+[data-siding-webgl-ready="true"] > svg {
+  background: transparent !important;
+  background-image: none !important;
+}
+
+
+/* Calculator controls */
+.calc-studio-section .calc-input-panel {
+  border-radius: 22px !important;
+}
+.calc-studio-section .calc-input-panel :is(input:not([type]), input[type="text"], input[type="number"], select, textarea) {
+  border: 1px solid #dcdedb !important;
+  border-radius: 10px;
+  background-color: #f7f8f6;
+  color: #20282b;
+  font-variant-numeric: tabular-nums;
+  transition: border-color .16s ease, background-color .16s ease, box-shadow .16s ease;
+}
+.calc-studio-section .calc-input-panel :is(input:not([type]), input[type="text"], input[type="number"], select, textarea):focus {
+  background-color: #fff;
+  border-color: #c69b00 !important;
+  box-shadow: 0 0 0 3px rgba(255, 203, 5, .2);
+}
+.calc-studio-section .calc-input-panel [role="group"] > button[aria-pressed] {
+  border-radius: 9px;
+  transition: background-color .16s ease, color .16s ease, box-shadow .16s ease;
+}
+.calc-studio-section .calc-input-panel [role="group"] > button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px rgba(255, 203, 5, .8), 0 2px 6px rgba(20, 25, 27, .12) !important;
+}
+.calc-studio-section .calc-input-panel button:focus-visible,
+.calc-studio-section [data-testid$="-calc-mode"] button:focus-visible {
+  outline: 2px solid #b38b00;
+  outline-offset: 3px;
+}
+.calc-dimension-control {
+  gap: 6px;
+}
+.calc-dimension-control > span {
+  flex-shrink: 0;
+  color: #596367;
+}
+.calc-dimension-control > input {
+  padding: 5px 9px;
+}
+@media (max-width: 767px) {
+  .calc-studio-section .calc-input-panel [role="group"] > button[aria-pressed] {
+    min-height: 38px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .calc-studio-section .calc-input-panel :is(input, select, textarea, button) {
+    transition: none;
+  }
+}
+
+
+/* Emphasize the unit price in the totals and show material cards on phones. */
+.material-mobile-cards {
+  display: none;
+}
+@media screen and (max-width: 639px) {
+  .material-mobile-cards {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    background: #f4f4f2;
+  }
+  .calc-spec-card .material-desktop-table {
+    display: none;
   }
 }

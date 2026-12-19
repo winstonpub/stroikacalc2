@@ -304,12 +304,17 @@ export interface GrilyatoPlanOptions {
   alignment: GrilyatoAlignment;
   railDirection: GrilyatoRailDirection;
   reuseOffcuts: boolean;
+  /** Смещение сетки модулей по осям помещения, с шагом выбранной ячейки. */
+  offsetXmm: number;
+  offsetYmm: number;
 }
 
 export const DEFAULT_GRILYATO_PLAN_OPTIONS: GrilyatoPlanOptions = {
   alignment: "center",
   railDirection: "length",
   reuseOffcuts: true,
+  offsetXmm: 0,
+  offsetYmm: 0,
 };
 
 /* БЛОК: Цвета стен и покрытия/цвета пола для 3D-вида Грильято */
@@ -623,6 +628,13 @@ function buildCornerAxis(totalMm: number, fromStart: boolean): GrilyatoAxisSumma
   return fromStart ? axisLayout(totalMm, 0, full, rem) : axisLayout(totalMm, rem, full, 0);
 }
 
+/** Сдвигает фазу сетки, сохраняя размер модулей и пересчитывая подрезки у обеих стен. */
+function shiftAxis(axis: GrilyatoAxisSummary, offsetMm: number): GrilyatoAxisSummary {
+  if (!offsetMm) return axis;
+  const phase = ((axis.leftEdgeMm + offsetMm) % MOD_MM + MOD_MM) % MOD_MM;
+  return axisFromEdgeCut(axis.totalMm, phase);
+}
+
 /* БЛОК: Упаковка отрезков в хлысты (packStock) — раскрой с учётом обрезков
  * ЗА ЧТО ОТВЕЧАЕТ: Считает, сколько хлыстов stockMm нужно, чтобы нарезать все отрезки из списка lengths.
  *   При reuse=false каждый отрезок берётся из своего хлыста; при reuse=true пригодные остатки
@@ -758,9 +770,14 @@ export function countModuleRibs(spanMm: number, cellMm: number): number {
 export function grilyatoCellLines(axis: GrilyatoAxisSummary, cellMm: number): number[] {
   const out: number[] = [];
   let pos = 0;
-  for (const span of grilyatoAxisSpans(axis)) {
+  const spans = grilyatoAxisSpans(axis);
+  for (let spanIndex = 0; spanIndex < spans.length; spanIndex++) {
+    const span = spans[spanIndex];
     const end = pos + span;
-    for (let p = pos + cellMm; p < end; p += cellMm) out.push(p);
+    const firstOffset = spanIndex === 0 && axis.leftEdgeMm > 0
+      ? (span % cellMm || cellMm)
+      : cellMm;
+    for (let p = pos + firstOffset; p < end; p += cellMm) out.push(p);
     if (end < axis.totalMm) out.push(end);
     pos = end;
   }
@@ -856,9 +873,11 @@ export function buildGrilyatoPlan(
     align === "center" ? buildSymmetricAxis(totalMm, railEveryN) : buildCornerAxis(totalMm, fromStart);
 
   /* Ось вдоль несущей 2,4 м. */
-  const axisAlong = buildAxis(toMm(alongM), 1, horizontal ? fromLeft : fromTop);
+  const axisAlongBase = buildAxis(toMm(alongM), 1, horizontal ? fromLeft : fromTop);
   /* Ось поперёк несущей: при «От центра» решётка центрируется относительно несущих 2,4 м. */
-  const axisAcross = buildAxis(toMm(acrossM), railEvery, horizontal ? fromTop : fromLeft);
+  const axisAcrossBase = buildAxis(toMm(acrossM), railEvery, horizontal ? fromTop : fromLeft);
+  const axisAlong = shiftAxis(axisAlongBase, horizontal ? options.offsetXmm : options.offsetYmm);
+  const axisAcross = shiftAxis(axisAcrossBase, horizontal ? options.offsetYmm : options.offsetXmm);
 
   const axisX = horizontal ? axisAlong : axisAcross;
   const axisY = horizontal ? axisAcross : axisAlong;

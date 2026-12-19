@@ -117,6 +117,13 @@ function axisFromEdgeCut(totalMm: number, edgeMm: number): GrilyatoAxisSummary {
   return axisLayout(totalMm, edgeMm, full, right);
 }
 
+/** Сдвигает фазу сетки, сохраняя размер модулей и пересчитывая подрезки у обеих стен. */
+function shiftAxis(axis: GrilyatoAxisSummary, offsetMm: number): GrilyatoAxisSummary {
+  if (!offsetMm) return axis;
+  const phase = ((axis.leftEdgeMm + offsetMm) % MOD + MOD) % MOD;
+  return axisFromEdgeCut(axis.totalMm, phase);
+}
+
 function axisSpans(axis: GrilyatoAxisSummary): number[] {
   const out: number[] = [];
   if (axis.leftEdgeMm > 0) out.push(axis.leftEdgeMm);
@@ -307,8 +314,10 @@ export function buildArmstrongPlan(
   const buildAxis = (totalMm: number, railEveryN: number, fromStart: boolean) =>
     align === "center" ? buildSymmetricAxis(totalMm, railEveryN) : buildCornerAxis(totalMm, fromStart);
 
-  const axisAlong = buildAxis(toMm(alongM), 1, horizontal ? fromLeft : fromTop);
-  const axisAcross = buildAxis(toMm(acrossM), railEvery, horizontal ? fromTop : fromLeft);
+  const axisAlongBase = buildAxis(toMm(alongM), 1, horizontal ? fromLeft : fromTop);
+  const axisAcrossBase = buildAxis(toMm(acrossM), railEvery, horizontal ? fromTop : fromLeft);
+  const axisAlong = shiftAxis(axisAlongBase, horizontal ? options.offsetXmm : options.offsetYmm);
+  const axisAcross = shiftAxis(axisAcrossBase, horizontal ? options.offsetYmm : options.offsetXmm);
   const axisX = horizontal ? axisAlong : axisAcross;
   const axisY = horizontal ? axisAcross : axisAlong;
 

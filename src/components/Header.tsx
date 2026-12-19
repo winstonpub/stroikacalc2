@@ -190,7 +190,7 @@ function TickerGarland({ flip = false }: { flip?: boolean }) {
       aria-hidden="true"
       className={cn(
         "pointer-events-none absolute inset-x-0 z-10 h-[14px]",
-        flip ? "bottom-[-7px] rotate-180" : "top-[-7px]",
+        flip ? "bottom-0 rotate-180" : "top-0",
       )}
     >
       {Array.from({ length: GARLAND_BULBS }, (_, i) => {
@@ -486,7 +486,7 @@ export default function Header({ route = "/" }: { route?: string }) {
   );
 
   return (
-    <header className="sticky top-0 z-50">
+    <header className="sticky top-0 z-50 isolate bg-graphite">
       {/* Декоративный снег поверх шапки; pointer-events:none в CSS не мешает меню и кнопкам */}
       {settings.ticker.snow && <HeaderSnow />}
 
@@ -516,7 +516,7 @@ export default function Header({ route = "/" }: { route?: string }) {
 
       {/* БЛОК: Жёлтая бегущая строка под шапкой | ЗА ЧТО ОТВЕЧАЕТ: Бесконечно прокручивает рекламные/информационные фразы | ОТКУДА ДАННЫЕ: Массив settings.ticker.items и скорость settings.ticker.speed из админки (#/admin) | КАК ИЗМЕНИТЬ: Добавляйте, скрывайте и переставляйте фразы на странице «Администрирование» (#/admin) */}
       {tickerItems.length > 0 && (
-        <div className="relative">
+        <div className="relative isolate overflow-hidden bg-pro">
         {settings.ticker.garland && <TickerGarland />}
         <div className="bg-pro text-graphite overflow-hidden border-b border-graphite/10">
           <div

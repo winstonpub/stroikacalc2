@@ -14,7 +14,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { LayoutGrid, Maximize2, Scissors, X } from "lucide-react";
+import { Download, LayoutGrid, Printer, Scissors, X } from "lucide-react";
 import {
   ARMSTRONG_CROSS06_STOCK_MM,
   ARMSTRONG_CROSS12_STOCK_MM,
@@ -22,6 +22,7 @@ import {
 } from "../data/armstrongPlan";
 import { fmt, fmt1, type GrilyatoPlanLayout, type GrilyatoPlanOptions } from "../data/grilyato";
 import { cn } from "../utils/cn";
+import { downloadAnnotatedPlan, printAnnotatedPlan, type PlanLegendItem } from "../utils/downloadAnnotatedPlan";
 import { PlanOptionsBar, type PlanLightControl } from "./PlanPreview";
 
 const MAIN_COLOR = "#FFCB05";
@@ -132,6 +133,7 @@ export function ArmstrongPlanSvg({
   onToggleLight,
   hovered,
   onHover,
+  onSvgRef,
   className,
 }: {
   plan: GrilyatoPlanLayout;
@@ -139,6 +141,7 @@ export function ArmstrongPlanSvg({
   widthM: number;
   hovered: HoveredTile | null;
   onHover?: (mod: HoveredTile | null) => void;
+  onSvgRef?: (node: SVGSVGElement | null) => void;
   interactive?: boolean;
   /** Режим расстановки светильников: клик по целой плите ставит или убирает светильник 600×600. */
   lightMode?: boolean;
@@ -306,7 +309,10 @@ export function ArmstrongPlanSvg({
 
   return (
     <svg
-      ref={svgRef}
+      ref={(node) => {
+        svgRef.current = node;
+        onSvgRef?.(node);
+      }}
       viewBox={`0 0 ${VW} ${VH}`}
       className={cn("w-full h-auto block select-none", className)}
       role="img"
@@ -534,11 +540,28 @@ export default function ArmstrongPlanPreview({
   const [hovered, setHovered] = useState<HoveredTile | null>(null);
   const [zoomed, setZoomed] = useState(false);
   const [lightMode, setLightMode] = useState(false);
+  const downloadSvgRef = useRef<SVGSVGElement | null>(null);
   const c = plan.counts;
   const edgeNote = useMemo(() => formatEdgeNote(plan), [plan]);
   const sparePct = Math.min(50, Math.max(0, input.sparePct));
   const lightKeySet = useMemo(() => new Set(plan.lights.map((l) => l.key)), [plan.lights]);
   const canEditLights = Boolean(onToggleLight) && !plan.renderSimplified;
+  const planLegend = (): PlanLegendItem[] => [
+      { label: "несущая 3,7 м · шаг 1,2 м", color: MAIN_COLOR },
+      { label: "поперечная 1,2 м", color: CROSS12_COLOR },
+      { label: "поперечная 0,6 м", color: CROSS06_COLOR },
+      { label: "стык несущей", color: SPLICE_COLOR, shape: "diamond" },
+      { label: "евро подвес · шаг ≤ 1,2 м", color: "#20282b", shape: "circle" },
+      { label: "пристенный угол 19×19", color: "#6b7280", shape: "square" },
+      { label: "подрезка", color: "#d8a400", shape: "cut" },
+      ...(plan.lights.length ? [{ label: "светильник 600×600", color: "#fffdf0", shape: "square" as const }] : []),
+    ];
+  const planTitle = `План монтажа · Армстронг · ${fmt1(input.length)} × ${fmt1(input.width)} м`;
+  const downloadPlan = () => {
+    const slug = `${fmt1(input.length)}x${fmt1(input.width)}`.replaceAll(",", "-");
+    downloadAnnotatedPlan(downloadSvgRef.current, `plan-armstrong-${slug}m.jpg`, planTitle, planLegend());
+  };
+  const printPlan = () => printAnnotatedPlan(downloadSvgRef.current, planLegend());
 
   /* Кнопка «Светильники» под рядом «Несущая 3,7 м» — как на плане Грильято. */
   const lightControl: PlanLightControl | undefined = onToggleLight
@@ -553,7 +576,7 @@ export default function ArmstrongPlanPreview({
 
   useEffect(() => {
     setHovered(null);
-  }, [plan.lengthMm, plan.widthMm, options.alignment, options.railDirection]);
+  }, [plan.lengthMm, plan.widthMm, options.alignment, options.railDirection, options.offsetXmm, options.offsetYmm]);
 
   useEffect(() => {
     if (!zoomed) return;
@@ -592,24 +615,22 @@ export default function ArmstrongPlanPreview({
             <LayoutGrid size={16} strokeWidth={2.3} className="text-graphite/55" />
             <span className={cn("font-extrabold text-graphite", compact ? "text-[13px]" : "text-[14.5px]")}>План монтажа</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setZoomed(true)}
-            title="Открыть план монтажа на весь экран"
-            aria-label="Открыть план монтажа на весь экран"
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-white px-2 text-[11.5px] font-bold text-graphite/70 transition-colors hover:border-graphite/45 hover:bg-smoke hover:text-graphite"
-          >
-            <Maximize2 size={12} strokeWidth={2.4} />
-            <span className="hidden sm:inline">На весь экран</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={downloadPlan} title="Скачать план в формате JPEG с размерами и условными обозначениями" aria-label="Скачать план в формате JPEG" className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-white px-2 text-[11.5px] font-bold text-graphite/70 transition-colors hover:border-graphite/45 hover:bg-smoke hover:text-graphite">
+              <Download size={12} strokeWidth={2.4} /><span>Скачать JPEG</span>
+            </button>
+            <button type="button" onClick={printPlan} title="Печатать план на листе A4 в альбомной ориентации" aria-label="Печатать план на A4, альбомная ориентация" className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-white px-2 text-[11.5px] font-bold text-graphite/70 transition-colors hover:border-graphite/45 hover:bg-smoke hover:text-graphite">
+              <Printer size={12} strokeWidth={2.4} /><span>Печатать план</span>
+            </button>
+          </div>
         </div>
 
-        <PlanOptionsBar options={options} onChange={onChangeOptions} compact={compact} lightControl={lightControl} railLabel="Т-профиль 3.7 м" />
+        <PlanOptionsBar options={options} onChange={onChangeOptions} compact={compact} lightControl={lightControl} railLabel="Т-профиль 3.7 м" showOffsetControls snapMm={50} />
 
         {lightMode && canEditLights ? (
           <div className="relative block w-full bg-white text-left" aria-label="Редактирование светильников 600×600 на плане монтажа">
             <div className={cn("ceiling-plan-fit mx-auto w-full", compact ? "max-h-[340px] flex items-center justify-center p-1.5" : "p-2 lg:p-3")}>
-              <ArmstrongPlanSvg {...svgProps} className={compact ? "max-h-[328px] w-full" : "max-h-[420px] w-full"} />
+              <ArmstrongPlanSvg {...svgProps} onSvgRef={(node) => { downloadSvgRef.current = node; }} className={compact ? "max-h-[328px] w-full" : "max-h-[420px] w-full"} />
             </div>
           </div>
         ) : (
@@ -621,7 +642,7 @@ export default function ArmstrongPlanPreview({
             className="group relative block w-full cursor-zoom-in bg-white text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pro"
           >
             <div className={cn("ceiling-plan-fit mx-auto w-full", compact ? "max-h-[340px] flex items-center justify-center p-1.5" : "p-2 lg:p-3")}>
-              <ArmstrongPlanSvg {...svgProps} className={compact ? "max-h-[328px] w-full" : "max-h-[420px] w-full"} />
+              <ArmstrongPlanSvg {...svgProps} onSvgRef={(node) => { downloadSvgRef.current = node; }} className={compact ? "max-h-[328px] w-full" : "max-h-[420px] w-full"} />
             </div>
           </button>
         )}
@@ -665,7 +686,7 @@ export default function ArmstrongPlanPreview({
             </button>
           </div>
           <div className="mt-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white" onClick={(e) => e.stopPropagation()}>
-            <PlanOptionsBar options={options} onChange={onChangeOptions} compact={compact} lightControl={lightControl} railLabel="Т-профиль 3.7 м" />
+            <PlanOptionsBar options={options} onChange={onChangeOptions} compact={compact} lightControl={lightControl} railLabel="Т-профиль 3.7 м" showOffsetControls snapMm={50} />
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-3 sm:p-5">
               <div className="w-full max-w-[1400px]">
                 <ArmstrongPlanSvg {...svgProps} />
