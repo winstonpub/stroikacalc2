@@ -1,0 +1,333 @@
+name: Build StroikaCalc2 Android test APK
+on:
+  push:
+    branches: [android-apk-test]
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build bundled calculator UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('src/utils/printSpec.ts')
+          s=p.read_text()
+          target='    const win = window.open("", "_blank", "width=900,height=1200");'
+          assert target in s
+          s=s.replace(target, '''    const bridge = (window as any).StroikaAndroid;
+              if (bridge) { bridge.printHtml(buildPrintHtml(data)); return true; }
+          '''+target)
+          p.write_text(s)
+          p=Path('index.html')
+          s=p.read_text()
+          bridge=r"""<script>
+          (function(){
+            if(!window.StroikaAndroid) return;
+            window.print=function(){window.StroikaAndroid.printCurrent();};
+            document.addEventListener('click',function(e){
+              const a=e.target.closest&&e.target.closest('a[download]');
+              if(!a || !/^(blob:|data:)/.test(a.href)) return;
+              e.preventDefault();
+              const name=a.download||'stroikacalc-export';
+              fetch(a.href).then(r=>r.blob()).then(b=>{
+                const reader=new FileReader();
+                reader.onload=()=>window.StroikaAndroid.saveFile(name,b.type||'application/octet-stream',String(reader.result).split(',')[1]);
+                reader.readAsDataURL(b);
+              }).catch(()=>alert('Не удалось подготовить файл для сохранения.'));
+            },true);
+          })();
+          </script>"""
+          assert '<body>' in s
+          p.write_text(s.replace('<body>','<body>'+bridge,1))
+          PY
+          VITE_BASE_PATH=/ npm run build
+          test -s dist/index.html
+          test -d dist/images
+      - name: Create native shell and compile APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          TOOLS="$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          PLATFORM="$(find "$SDK/platforms" -name android.jar | sort -V | tail -1)"
+          test -x "$TOOLS/aapt2"; test -f "$PLATFORM"
+          mkdir -p androidbuild/src/ru/stroikacalc/app androidbuild/res/drawable androidbuild/res/values androidbuild/classes androidbuild/dex androidbuild/out
+          cat > androidbuild/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.stroikacalc.app" android:versionCode="1" android:versionName="2.0-test">
+            <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+            <application android:allowBackup="false" android:label="Стройка Calc 2" android:icon="@drawable/ic_launcher" android:theme="@style/AppTheme" android:hardwareAccelerated="true" android:usesCleartextTraffic="false">
+              <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > androidbuild/res/values/styles.xml <<'EOF'
+          <resources>
+            <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+              <item name="android:fontFamily">sans</item>
+              <item name="android:windowActionModeOverlay">true</item>
+              <item name="android:windowLightStatusBar">true</item>
+              <item name="android:statusBarColor">#FFCB05</item>
+              <item name="android:navigationBarColor">#FFFFFF</item>
+              <item name="android:windowLightNavigationBar">true</item>
+              <item name="android:windowBackground">#FFFFFF</item>
+            </style>
+          </resources>
+          EOF
+          cat > androidbuild/res/drawable/ic_launcher.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#252B2B" android:pathData="M0,0 L108,0 L108,108 L0,108 Z"/>
+            <path android:fillColor="#F5C400" android:pathData="M54,15 L94,49 L94,90 Q94,96 88,96 L20,96 Q14,96 14,90 L14,49 Z"/>
+            <path android:fillColor="#252B2B" android:pathData="M24,49 L84,49 L84,60 L24,60 Z"/>
+            <path android:fillColor="#ECF6FA" android:pathData="M24,66 L41,66 L41,86 L24,86 Z M46,66 L63,66 L63,86 L46,86 Z"/>
+            <path android:fillColor="#E0A800" android:pathData="M68,66 L84,66 L84,86 L68,86 Z"/>
+          </vector>
+          EOF
+          cat > androidbuild/src/ru/stroikacalc/app/MainActivity.java <<'JAVA'
+          package ru.stroikacalc.app;
+
+          import android.app.Activity;
+          import android.content.ActivityNotFoundException;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.print.PrintAttributes;
+          import android.print.PrintJob;
+          import android.print.PrintManager;
+          import android.util.Base64;
+          import android.webkit.*;
+          import android.widget.Toast;
+          import java.io.*;
+          import java.util.*;
+          import android.view.View;
+
+          public final class MainActivity extends Activity {
+            private static final String HOST = "appassets.androidplatform.net";
+            private static final String ROOT = "https://" + HOST;
+            private static final int SAVE_REQUEST = 1201;
+            private final Handler handler = new Handler(Looper.getMainLooper());
+            private WebView web;
+            private WebView printWeb;
+            private byte[] pendingFile;
+            private PrintJob activePrint;
+            private boolean wasBackgrounded;
+
+            @Override public void onCreate(Bundle state) {
+              super.onCreate(state);
+              web = new WebView(this);
+              web.setBackgroundColor(0xFFFFFFFF);
+              setContentView(web);
+              configure(web);
+              web.addJavascriptInterface(new AndroidBridge(), "StroikaAndroid");
+              web.setWebChromeClient(new WebChromeClient());
+              web.setWebViewClient(new WebViewClient() {
+                @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                  return serve(request.getUrl());
+                }
+                @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                  Uri uri = request.getUrl();
+                  if (local(uri)) return false;
+                  if (!request.isForMainFrame()) return true;
+                  launchExternal(uri);
+                  return true;
+                }
+              });
+              if (state == null || web.restoreState(state) == null) web.loadUrl(ROOT + "/");
+            }
+
+            private void configure(WebView target) {
+              WebSettings s = target.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setDatabaseEnabled(true);
+              s.setAllowFileAccess(false);
+              s.setAllowContentAccess(false);
+              s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+              s.setSupportZoom(false);
+              s.setMediaPlaybackRequiresUserGesture(true);
+              s.setSupportMultipleWindows(false);
+              s.setDefaultTextEncodingName("UTF-8");
+              s.setTextZoom(100);
+              target.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            }
+
+            private boolean local(Uri u) {
+              return "https".equals(u.getScheme()) && HOST.equals(u.getHost()) &&
+                  (u.getPort() == -1 || u.getPort() == 443);
+            }
+
+            private WebResourceResponse serve(Uri u) {
+              if (!local(u)) return null;
+              String p = u.getPath();
+              if (p == null) p = "/";
+              if (p.equals("/") || p.matches("/(?:armstrong|grilyato|roof|siding|test|smeta-test|admin|404)/?")) p = "/index.html";
+              if (p.contains("..")) return error(403, "Forbidden");
+              if (p.startsWith("/")) p = p.substring(1);
+              try {
+                String mime = mimeType(p);
+                String charset = mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json") ? "UTF-8" : null;
+                return new WebResourceResponse(mime, charset, getAssets().open("web/" + p));
+              } catch (IOException e) {
+                if (!p.contains(".")) {
+                  try { return new WebResourceResponse("text/html", "UTF-8", getAssets().open("web/index.html")); } catch (IOException ignored) {}
+                }
+                return error(404, "Not Found");
+              }
+            }
+            private WebResourceResponse error(int code, String message) {
+              return new WebResourceResponse("text/plain", "UTF-8", code, message, Collections.emptyMap(),
+                new ByteArrayInputStream(message.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            }
+            private String mimeType(String path) {
+              String p = path.toLowerCase(Locale.ROOT);
+              if(p.endsWith(".html")) return "text/html";
+              if(p.endsWith(".js") || p.endsWith(".mjs")) return "application/javascript";
+              if(p.endsWith(".css")) return "text/css";
+              if(p.endsWith(".svg")) return "image/svg+xml";
+              if(p.endsWith(".webp")) return "image/webp";
+              if(p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+              if(p.endsWith(".png")) return "image/png";
+              if(p.endsWith(".json")) return "application/json";
+              if(p.endsWith(".woff2")) return "font/woff2";
+              if(p.endsWith(".woff")) return "font/woff";
+              String mime = URLConnectionMime(path);
+              return mime == null ? "application/octet-stream" : mime;
+            }
+            private String URLConnectionMime(String path) {
+              return java.net.URLConnection.guessContentTypeFromName(path);
+            }
+
+            private void launchExternal(Uri uri) {
+              String scheme=uri.getScheme();
+              if (!("https".equals(scheme) || "http".equals(scheme) || "mailto".equals(scheme) || "tel".equals(scheme))) return;
+              try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
+              catch (ActivityNotFoundException e) { toast("Нет приложения для открытия ссылки"); }
+            }
+
+            private final class AndroidBridge {
+              @JavascriptInterface public void printCurrent() { runOnUiThread(() -> startPrint(web)); }
+              @JavascriptInterface public void printHtml(String html) {
+                if(html == null || html.length() > 5_000_000) return;
+                runOnUiThread(() -> {
+                  if(activePrint!=null || printWeb!=null) return;
+                  printWeb=new WebView(MainActivity.this);
+                  // The generated quotation contains only rendered markup; scripts are not needed.
+                  printWeb.getSettings().setJavaScriptEnabled(false);
+                  printWeb.getSettings().setAllowFileAccess(false);
+                  printWeb.getSettings().setAllowContentAccess(false);
+                  printWeb.setWebViewClient(new WebViewClient(){
+                    @Override public void onPageFinished(WebView view, String url) {
+                      handler.postDelayed(() -> { if(printWeb==view && activePrint==null) startPrint(view); }, 200);
+                    }
+                  });
+                  printWeb.loadDataWithBaseURL(ROOT + "/",html,"text/html","UTF-8",null);
+                });
+              }
+              @JavascriptInterface public void saveFile(String name, String mime, String b64) {
+                if(b64==null || b64.length()>30_000_000) return;
+                try {
+                  byte[] bytes=Base64.decode(b64,Base64.DEFAULT);
+                  String safe=(name==null?"stroikacalc-export":name).replaceAll("[/\\\\\\p{Cntrl}]","_");
+                  String type=(mime!=null&&mime.matches("[a-zA-Z0-9.+-]+/[a-zA-Z0-9.+-]+"))?mime:"application/octet-stream";
+                  runOnUiThread(() -> save(safe,type,bytes));
+                } catch(IllegalArgumentException ex) { runOnUiThread(() -> toast("Не удалось сохранить файл")); }
+              }
+            }
+            private void startPrint(WebView target) {
+              if(activePrint!=null) return;
+              try {
+                PrintManager pm=(PrintManager)getSystemService(Context.PRINT_SERVICE);
+                activePrint=pm.print("Стройка Calc 2 — смета",target.createPrintDocumentAdapter("Стройка Calc 2"),new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build());
+                monitorPrint();
+              } catch(Exception e) { finishPrint(); toast("Печать недоступна на устройстве"); }
+            }
+            private void monitorPrint() {
+              if(activePrint==null) return;
+              if(activePrint.isCompleted() || activePrint.isCancelled() || activePrint.isFailed() ||
+                activePrint.getInfo().getState()==android.print.PrintJobInfo.STATE_QUEUED ||
+                activePrint.getInfo().getState()==android.print.PrintJobInfo.STATE_STARTED ||
+                activePrint.getInfo().getState()==android.print.PrintJobInfo.STATE_BLOCKED) {
+                finishPrint();
+              } else handler.postDelayed(this::monitorPrint,600);
+            }
+            private void finishPrint() {
+              activePrint=null;
+              if(printWeb!=null) { printWeb.destroy(); printWeb=null; }
+              if(web!=null) web.evaluateJavascript("window.dispatchEvent(new Event('afterprint'))",null);
+            }
+            private void save(String name,String mime,byte[] bytes) {
+              if(pendingFile!=null) { toast("Завершите сохранение предыдущего файла"); return; }
+              pendingFile=bytes;
+              Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+              i.addCategory(Intent.CATEGORY_OPENABLE);
+              i.setType(mime);
+              i.putExtra(Intent.EXTRA_TITLE,name);
+              try { startActivityForResult(i,SAVE_REQUEST); }
+              catch(ActivityNotFoundException ex) { pendingFile=null; toast("Нет приложения для сохранения файла"); }
+            }
+            @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
+              super.onActivityResult(requestCode,resultCode,data);
+              if(requestCode!=SAVE_REQUEST) return;
+              byte[] bytes=pendingFile; pendingFile=null;
+              if(resultCode!=RESULT_OK || data==null || data.getData()==null || bytes==null) return;
+              try(OutputStream stream=getContentResolver().openOutputStream(data.getData())) {
+                if(stream==null) throw new IOException("No output stream");
+                stream.write(bytes); toast("Файл сохранён");
+              } catch(IOException ex) { toast("Ошибка сохранения файла"); }
+            }
+            private void toast(String text) { Toast.makeText(this,text,Toast.LENGTH_SHORT).show(); }
+            @Override public void onBackPressed() {
+              if(web.canGoBack()) web.goBack(); else super.onBackPressed();
+            }
+            @Override protected void onSaveInstanceState(Bundle out) {
+              super.onSaveInstanceState(out); web.saveState(out);
+            }
+            @Override protected void onDestroy() {
+              handler.removeCallbacksAndMessages(null);
+              if(printWeb!=null) printWeb.destroy();
+              if(web!=null) { web.removeJavascriptInterface("StroikaAndroid"); web.destroy(); }
+              super.onDestroy();
+            }
+          }
+          JAVA
+          "$TOOLS/aapt2" compile --dir androidbuild/res -o androidbuild/resources.zip
+          mkdir -p androidbuild/assets/web
+          cp -a dist/. androidbuild/assets/web/
+          "$TOOLS/aapt2" link -I "$PLATFORM" --manifest androidbuild/AndroidManifest.xml -A androidbuild/assets -o androidbuild/unsigned.apk androidbuild/resources.zip
+          javac --release 8 -cp "$PLATFORM" -d androidbuild/classes $(find androidbuild/src -name '*.java')
+          "$TOOLS/d8" --min-api 24 --lib "$PLATFORM" --output androidbuild/dex $(find androidbuild/classes -name '*.class')
+          (cd androidbuild/dex && zip -q -0 ../unsigned.apk classes.dex)
+          "$TOOLS/zipalign" -f -p 4 androidbuild/unsigned.apk androidbuild/aligned.apk
+          keytool -genkeypair -keystore androidbuild/test-key.jks -storepass android -keypass android -alias test -dname "CN=StroikaCalc2 Test,O=StroikaCalc2,C=RU" -keyalg RSA -keysize 2048 -validity 3650 -noprompt
+          "$TOOLS/apksigner" sign --ks androidbuild/test-key.jks --ks-pass pass:android --key-pass pass:android --out androidbuild/out/StroikaCalc2-test.apk androidbuild/aligned.apk
+          "$TOOLS/apksigner" verify --verbose --print-certs androidbuild/out/StroikaCalc2-test.apk
+          "$TOOLS/aapt" dump badging androidbuild/out/StroikaCalc2-test.apk
+          unzip -t androidbuild/out/StroikaCalc2-test.apk > /dev/null
+          unzip -l androidbuild/out/StroikaCalc2-test.apk | grep -E 'assets/web/index.html|classes.dex'
+          sha256sum androidbuild/out/StroikaCalc2-test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StroikaCalc2-test-APK
+          path: androidbuild/out/StroikaCalc2-test.apk
+          retention-days: 7
+          if-no-files-found: error
